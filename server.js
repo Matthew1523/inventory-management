@@ -5,12 +5,35 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { v2 as cloudinary } from 'cloudinary';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const { DATABASE_URL, APP_PASSWORD, PORT = 3000 } = process.env;
 if (!DATABASE_URL) { console.error('Missing DATABASE_URL (see .env.example)'); process.exit(1); }
 
-cloudinary.config({ secure: true }); // reads CLOUDINARY_URL
+// Tentar contatar com FETCH ou AwAIT, essas paradas
+
+const client = new S3Client({
+  forcePathStyle: true,
+  region: process.env.REGION,
+  endpoint: process.env.SUPABASE_STORAGE_S3_ENDPOINT,
+  credentials: {
+    accessKeyId: process.env.SUPABASE_ACCESS_ID_KEY,
+    secretAccessKey: process.env.SUPABASE_STORAGE_S3_SECRET_KEY,
+  }
+})
+
+const uploadImage = async (fileName, fileBuffer) => {
+  const params = {
+    Bucket: 'item-img',
+    Key: fileName,
+    Body: fileBuffer,
+    ContentType: 'image/jpeg', // Or detect dynamically
+  };
+
+  await client.send(new PutObjectCommand(params));
+};
+
+
 const pool = new pg.Pool({
   connectionString: DATABASE_URL,
   ssl: /localhost|127\.0\.0\.1/.test(DATABASE_URL) ? false : { rejectUnauthorized: false },
@@ -28,30 +51,23 @@ const upload = multer({
     file.mimetype.startsWith('image/') ? cb(null, true) : cb(new HttpError(400, 'Only image files are allowed')),
 });
 
-const uploadImage = (buffer) => new Promise((resolve, reject) => {
-  cloudinary.uploader.upload_stream(
-    { folder: 'home-inventory', resource_type: 'image', transformation: [{ width: 1280, height: 1280, crop: 'limit' }, { quality: 'auto' }] },
-    (err, result) => (err ? reject(err) : resolve(result)),
-  ).end(buffer);
-});
-const deleteImage = (publicId) => cloudinary.uploader.destroy(publicId, { invalidate: true });
 
 const COLS = `id, name, room, category, quantity, value::float8 AS value,
   to_char(purchase_date, 'YYYY-MM-DD') AS purchase_date, notes, image_url, created_at, updated_at`;
 
 const clean = (v) => (v ?? '').toString().trim() || null;
-function parseItem(b) {
-  const name = clean(b.name);
+function parseItem(item) {
+  const name = clean(item.name);
   if (!name) throw new HttpError(400, 'Name is required');
-  const quantity = clean(b.quantity) === null ? 1 : Number(b.quantity);
+  const quantity = clean(item.quantity) === null ? 1 : Number(item.quantity);
   if (!Number.isInteger(quantity) || quantity < 0) throw new HttpError(400, 'Quantity must be a whole number, 0 or more');
-  const value = clean(b.value) === null ? null : Number(b.value);
+  const value = clean(item.value) === null ? null : Number(item.value);
   if (value !== null && (!Number.isFinite(value) || value < 0)) throw new HttpError(400, 'Value must be a number, 0 or more');
-  const purchase_date = clean(b.purchase_date);
+  const purchase_date = clean(item.purchase_date);
   if (purchase_date && !/^\d{4}-\d{2}-\d{2}$/.test(purchase_date)) throw new HttpError(400, 'Purchase date must be YYYY-MM-DD');
   return {
-    name: name.slice(0, 200), room: clean(b.room)?.slice(0, 80) ?? null, category: clean(b.category)?.slice(0, 80) ?? null,
-    quantity, value, purchase_date, notes: clean(b.notes)?.slice(0, 2000) ?? null,
+    name: name.slice(0, 200), room: clean(item.room)?.slice(0, 80) ?? null, category: clean(item.category)?.slice(0, 80) ?? null,
+    quantity, value, purchase_date, notes: clean(item.notes)?.slice(0, 2000) ?? null,
   };
 }
 const parseId = (v) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 1) throw new HttpError(400, 'Invalid id'); return n; };
@@ -66,14 +82,29 @@ app.use('/api', (req, res, next) => {
   res.status(401).json({ error: 'Wrong or missing password' });
 });
 
+
 app.get('/api/meta', wrap(async (req, res) => {
   const [rooms, cats, totals] = await Promise.all([
-    pool.query(`SELECT room AS name, COUNT(*)::int AS count FROM items WHERE room IS NOT NULL GROUP BY room ORDER BY room`),
-    pool.query(`SELECT DISTINCT category AS name FROM items WHERE category IS NOT NULL ORDER BY category`),
-    pool.query(`SELECT COUNT(*)::int AS total_items, COALESCE(SUM(quantity * value), 0)::float8 AS total_value FROM items`),
+    pool.query(
+      `SELECT room AS name,
+                COUNT(*)::int AS count FROM items
+                WHERE room IS NOT NULL GROUP
+                BY room
+                ORDER BY room`),
+
+    pool.query(
+      `SELECT DISTINCT category AS name FROM items
+      WHERE category IS NOT NULL
+      ORDER BY category`),
+
+    pool.query(
+      `SELECT COUNT(*)::int AS total_items,
+      COALESCE(SUM(quantity * value), 0)::float8 AS total_value
+      FROM items`),
   ]);
   res.json({ rooms: rooms.rows, categories: cats.rows.map((r) => r.name), ...totals.rows[0] });
 }));
+
 
 app.get('/api/items', wrap(async (req, res) => {
   const q = clean(req.query.q), room = clean(req.query.room);
@@ -97,9 +128,12 @@ const logMove = (c, { itemId, name, kind, delta, after, reason = null, note = nu
   c.query(`INSERT INTO movements (item_id, item_name, kind, delta, quantity_after, reason, note) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
     [itemId, name, kind, delta, after, reason, note]);
 
+
 app.post('/api/items', upload.single('image'), wrap(async (req, res) => {
   const d = parseItem(req.body);
-  const img = req.file ? await uploadImage(req.file.buffer) : null;
+  const randomBytes = crypto.randomBytes(16)
+  const imageName = randomBytes.toString('hex')
+  const img = req.file ? await uploadImage(imageName, req.file.buffer) : null;
   try {
     const item = await tx(async (c) => {
       const { rows } = await c.query(
@@ -113,9 +147,10 @@ app.post('/api/items', upload.single('image'), wrap(async (req, res) => {
   } catch (e) { if (img) await deleteImage(img.public_id).catch(() => {}); throw e; }
 }));
 
+
 app.put('/api/items/:id', upload.single('image'), wrap(async (req, res) => {
   const id = parseId(req.params.id), d = parseItem(req.body);
-  const img = req.file ? await uploadImage(req.file.buffer) : null;
+  const img = req.file ? await uploadImage(req.file.originalname, req.file.buffer) : null;
   const changeImage = !!img || req.body.remove_image === 'true';
   try {
     const { item, oldImage } = await tx(async (c) => {
@@ -137,6 +172,8 @@ app.put('/api/items/:id', upload.single('image'), wrap(async (req, res) => {
   } catch (e) { if (img) await deleteImage(img.public_id).catch(() => {}); throw e; }
 }));
 
+
+
 app.post('/api/items/:id/movements', wrap(async (req, res) => {
   const id = parseId(req.params.id), type = req.body.type, amount = Number(req.body.amount);
   if (!['in', 'out'].includes(type)) throw new HttpError(400, 'Type must be "in" or "out"');
@@ -154,6 +191,7 @@ app.post('/api/items/:id/movements', wrap(async (req, res) => {
   res.status(201).json(item);
 }));
 
+
 app.get('/api/movements', wrap(async (req, res) => {
   const itemId = clean(req.query.item_id) ? parseId(req.query.item_id) : null;
   const kind = clean(req.query.kind);
@@ -164,6 +202,7 @@ app.get('/api/movements', wrap(async (req, res) => {
      ORDER BY created_at DESC, id DESC LIMIT $3`, [itemId, kind, limit]);
   res.json(rows);
 }));
+
 
 app.delete('/api/items/:id', wrap(async (req, res) => {
   const id = parseId(req.params.id);
@@ -177,6 +216,7 @@ app.delete('/api/items/:id', wrap(async (req, res) => {
   if (imageId) await deleteImage(imageId).catch(console.error);
   res.status(204).end();
 }));
+
 
 app.use((err, req, res, next) => {
   if (err instanceof multer.MulterError) err = new HttpError(400, err.code === 'LIMIT_FILE_SIZE' ? 'Image is larger than 8 MB' : err.message);

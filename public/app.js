@@ -124,9 +124,13 @@ async function shrink(file, max = 1600) { // phone photos are big; resize before
 }
 
 $('#image').addEventListener('change', async (e) => {
-  const file = e.target.files[0]; if (!file) return;
-  state.newImage = await shrink(file); state.removeImage = false;
-  showPreview(URL.createObjectURL(state.newImage)); e.target.value = '';
+  const file = e.target.files[0];
+  if (!file) return;
+
+  state.newImage = await shrink(file);
+  state.removeImage = false;
+  showPreview(URL.createObjectURL(state.newImage));
+  e.target.value = '';
 });
 $('#remove-photo').addEventListener('click', () => { state.newImage = null; state.removeImage = true; showPreview(null); });
 $('#cancel-btn').addEventListener('click', () => $('#item-dialog').close());
