@@ -22,17 +22,28 @@
     <nav class="tabs" aria-label="Sections">
       <button id="tab-items" class="btn" type="button" aria-pressed="true">Items</button>
       <button id="tab-history" class="btn" type="button" aria-pressed="false">History</button>
+      <button id="tab-manage" class="btn" type="button" aria-pressed="false">Rooms &amp; Categories</button>
       <button id="tab-users" class="btn" type="button" aria-pressed="false" hidden>Users</button>
       <span class="spacer"></span>
       <button id="account-btn" class="btn" type="button">Account</button>
     </nav>
     <section id="view-items">
-      <div class="tools">
-        <input id="search" type="search" placeholder="Search name, category or notes" aria-label="Search items">
-        <select id="owner-filter" aria-label="Filter by owner" hidden></select>
-        <div id="rooms" class="rooms" role="group" aria-label="Filter by room"></div>
+      <div class="tools filters-panel">
+        <div class="search-row">
+          <input id="search" type="search" placeholder="Search name, category, subcategory or notes" aria-label="Search items">
+          <select id="owner-filter" aria-label="Filter by owner" hidden></select>
+          <button id="clear-filters" class="btn ghost" type="button" hidden>Clear filters</button>
+        </div>
+        <div class="filter-group">
+          <span class="filter-label">Rooms</span>
+          <div id="rooms" class="tag-list" role="group" aria-label="Filter by rooms"></div>
+        </div>
+        <div class="filter-group">
+          <span class="filter-label">Categories</span>
+          <div id="categories-filter" class="tag-list" role="group" aria-label="Filter by categories"></div>
+        </div>
       </div>
-      <ul id="grid" class="grid"></ul>
+      <div id="grid" class="room-sections"></div>
       <p id="empty" class="empty" hidden></p>
     </section>
     <section id="view-history" hidden>
@@ -41,10 +52,34 @@
           <option value="">All movements</option><option value="in">Entries</option>
           <option value="out">Exits</option><option value="adjust">Adjustments</option>
         </select>
+        <label class="date-filter">From <input id="hist-from" type="date" aria-label="Start date"></label>
+        <label class="date-filter">To <input id="hist-to" type="date" aria-label="End date"></label>
+        <button id="hist-search" class="btn primary" type="button">Search</button>
+        <button id="hist-clear-dates" class="btn" type="button" hidden>Clear dates</button>
         <button id="hist-item" class="btn" type="button" hidden></button>
       </div>
       <ul id="hist-list" class="hist"></ul>
       <p id="hist-empty" class="empty" hidden>No movements yet. Use + and − on an item to register entries and exits.</p>
+    </section>
+    <section id="view-manage" hidden>
+      <div class="manage-grid">
+        <div>
+          <h2 class="sect">Rooms</h2>
+          <form id="room-add-form" class="inline-form">
+            <input id="room-name-input" type="text" maxlength="80" placeholder="New room (e.g. Kitchen)" aria-label="New room name" required>
+            <button class="btn primary" type="submit">Add</button>
+          </form>
+          <ul id="manage-rooms-list" class="hist"></ul>
+        </div>
+        <div>
+          <h2 class="sect">Categories &amp; Subcategories</h2>
+          <form id="category-add-form" class="inline-form">
+            <input id="category-name-input" type="text" maxlength="80" placeholder="New category (e.g. Electronics)" aria-label="New category name" required>
+            <button class="btn primary" type="submit">Add</button>
+          </form>
+          <ul id="manage-categories-list" class="hist"></ul>
+        </div>
+      </div>
     </section>
     <section id="view-users" hidden>
       <div class="tools hist-tools">
@@ -70,17 +105,17 @@
       </div>
       <label>Name <input name="name" required maxlength="200"></label>
       <div class="row">
-        <label>Room <input name="room" list="rooms-list" maxlength="80" placeholder="Kitchen"></label>
-        <label>Category <input name="category" list="cats-list" maxlength="80" placeholder="Appliances"></label>
+        <label>Room <select name="room" id="item-room"></select></label>
+        <label>Category <select name="category" id="item-category"></select></label>
       </div>
+      <label>Subcategory <select name="subcategory" id="item-subcategory"></select></label>
+      <p class="sub manage-hint">Need another option? <button id="go-manage-btn" class="link-btn" type="button">Manage rooms &amp; categories</button></p>
       <div class="row">
         <label>Quantity <input name="quantity" type="number" min="0" step="1" value="1" inputmode="numeric"></label>
         <label>Value each <input name="value" type="number" min="0" step="0.01" inputmode="decimal"></label>
       </div>
       <label>Purchase date <input name="purchase_date" type="date"></label>
       <label>Notes <textarea name="notes" rows="3" maxlength="2000" placeholder="Serial number, warranty, where it is stored"></textarea></label>
-      <datalist id="rooms-list"></datalist>
-      <datalist id="cats-list"></datalist>
       <div id="edit-extras" class="photo-actions" hidden>
         <button id="move-btn" class="btn" type="button">Register entry or exit</button>
         <button id="history-btn" class="btn" type="button">View history</button>

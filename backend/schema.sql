@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS items (
   name TEXT NOT NULL,
   room TEXT,
   category TEXT,
+  subcategory TEXT,
   quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 0),
   value NUMERIC(12,2) CHECK (value >= 0),
   purchase_date DATE,
@@ -12,7 +13,34 @@ CREATE TABLE IF NOT EXISTS items (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE items ADD COLUMN IF NOT EXISTS subcategory TEXT;
 CREATE INDEX IF NOT EXISTS items_room_idx ON items (room);
+
+CREATE TABLE IF NOT EXISTS rooms (
+  id BIGSERIAL PRIMARY KEY,
+  user_id UUID NOT NULL,
+  name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS rooms_user_name_idx ON rooms (user_id, lower(name));
+
+CREATE TABLE IF NOT EXISTS categories (
+  id BIGSERIAL PRIMARY KEY,
+  user_id UUID NOT NULL,
+  name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS categories_user_name_idx ON categories (user_id, lower(name));
+
+CREATE TABLE IF NOT EXISTS subcategories (
+  id BIGSERIAL PRIMARY KEY,
+  user_id UUID NOT NULL,
+  category_id BIGINT NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS subcategories_user_cat_idx ON subcategories (user_id, category_id);
+CREATE UNIQUE INDEX IF NOT EXISTS subcategories_cat_name_idx ON subcategories (category_id, lower(name));
 
 CREATE TABLE IF NOT EXISTS movements (
   id BIGSERIAL PRIMARY KEY,

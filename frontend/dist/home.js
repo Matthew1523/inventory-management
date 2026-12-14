@@ -21028,7 +21028,15 @@ var supabaseClient = createClient(
 var CURRENCY = "BRL";
 var money = new Intl.NumberFormat(void 0, { style: "currency", currency: CURRENCY });
 var $ = (s) => document.querySelector(s);
-var state = { q: "", room: "", editing: null, newImage: null, removeImage: false, meta: { rooms: [], categories: [] } };
+var state = {
+  q: "",
+  rooms: /* @__PURE__ */ new Set(),
+  categories: /* @__PURE__ */ new Set(),
+  editing: null,
+  newImage: null,
+  removeImage: false,
+  meta: { rooms: [], categories: [] }
+};
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -21100,13 +21108,13 @@ function card(item) {
     { class: "media" },
     item.image_url ? h("img", { src: thumb(item.image_url), alt: "", loading: "lazy" }) : h("span", { class: "noimg", "aria-hidden": "true" }, item.name.trim().charAt(0).toUpperCase())
   );
+  const catLabel = [item.category, item.subcategory].filter(Boolean).join(" / ");
   const line = h(
     "span",
     { class: "line" },
-    item.room && h("span", { class: "tape" }, item.room),
-    item.category,
+    catLabel ? h("span", { class: "badge-cat" }, catLabel) : null,
     item.owner_id && item.owner_id !== state.me?.id && h("span", {}, `Owner: ${item.owner_name ?? "unknown"}`),
-    item.value != null && h("span", {}, money.format(item.value))
+    item.value != null && h("span", { class: "badge-price" }, money.format(item.value))
   );
   return h(
     "li",
@@ -21126,36 +21134,119 @@ function card(item) {
     )
   );
 }
+function renderTagGroup(container, selectedSet, entries, allLabel, noneCount, noneLabel) {
+  const makeTag = (value, label, count, pressed) => h("button", {
+    class: "tag-btn",
+    type: "button",
+    "aria-pressed": String(pressed),
+    onclick: () => {
+      if (value === "") {
+        selectedSet.clear();
+      } else if (selectedSet.has(value)) {
+        selectedSet.delete(value);
+      } else {
+        selectedSet.add(value);
+      }
+      refresh();
+    }
+  }, label, count != null ? h("span", { class: "tag-count" }, String(count)) : null);
+  const tags = [
+    makeTag("", allLabel, null, selectedSet.size === 0),
+    ...entries.map((entry) => makeTag(entry.name, entry.name, entry.count, selectedSet.has(entry.name)))
+  ];
+  if (noneCount > 0 || selectedSet.has("__none__")) {
+    tags.push(makeTag("__none__", noneLabel, noneCount, selectedSet.has("__none__")));
+  }
+  container.replaceChildren(...tags);
+}
+function renderRoomSections(items, meta) {
+  const grouped = /* @__PURE__ */ new Map();
+  for (const item of items) {
+    const key = item.room || "__none__";
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(item);
+  }
+  const orderedKeys = [];
+  for (const r of meta.rooms) {
+    if (grouped.has(r.name)) orderedKeys.push(r.name);
+  }
+  for (const key of grouped.keys()) {
+    if (key !== "__none__" && !orderedKeys.includes(key)) orderedKeys.push(key);
+  }
+  if (grouped.has("__none__")) orderedKeys.push("__none__");
+  return orderedKeys.map((key) => {
+    const groupItems = grouped.get(key);
+    const totalUnits = groupItems.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+    const sectionValue = groupItems.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.value) || 0), 0);
+    const statsParts = [
+      `${groupItems.length} ${groupItems.length === 1 ? "item" : "items"}`,
+      `${totalUnits} ${totalUnits === 1 ? "unit" : "units"}`
+    ];
+    if (sectionValue > 0) statsParts.push(money.format(sectionValue));
+    const unassigned = key === "__none__";
+    return h(
+      "section",
+      { class: "room-section" + (unassigned ? " is-unassigned" : "") },
+      h(
+        "header",
+        { class: "room-header" },
+        h("h2", { class: "room-title" }, h("span", { class: "room-dot", "aria-hidden": "true" }), unassigned ? "No room" : key),
+        h("span", { class: "room-stats" }, statsParts.join(" \xB7 "))
+      ),
+      h("ul", { class: "grid" }, ...groupItems.map(card))
+    );
+  });
+}
+function fillSelect(sel, options, emptyLabel, currentValue) {
+  const list = [...options];
+  if (currentValue && !list.includes(currentValue)) list.push(currentValue);
+  sel.replaceChildren(
+    h("option", { value: "" }, emptyLabel),
+    ...list.map((val) => h("option", { value: val }, val))
+  );
+  sel.value = currentValue || "";
+}
+function populateSubcategorySelect(categoryName, selectedSub = "") {
+  const cat = state.meta.categories.find((c) => c.name === categoryName);
+  const subs = (cat?.subcategories || []).map((s) => s.name);
+  const sel = $("#item-subcategory");
+  fillSelect(sel, subs, categoryName ? "No subcategory" : "Select a category first", selectedSub);
+  sel.disabled = !categoryName && !selectedSub;
+}
+function populateItemSelects(room = "", category = "", subcategory = "") {
+  fillSelect($("#item-room"), state.meta.rooms.map((r) => r.name), "No room", room);
+  fillSelect($("#item-category"), state.meta.categories.map((c) => c.name), "No category", category);
+  populateSubcategorySelect(category, subcategory);
+}
 async function refresh() {
   try {
     const params = new URLSearchParams();
     if (state.q) params.set("q", state.q);
-    if (state.room) params.set("room", state.room);
+    if (state.rooms.size) params.set("rooms", Array.from(state.rooms).join(","));
+    if (state.categories.size) params.set("categories", Array.from(state.categories).join(","));
     if (state.owner) params.set("owner_id", state.owner);
     const [items, meta] = await Promise.all([api("/items?" + params), api("/meta")]);
     state.meta = meta;
     $("#summary").textContent = meta.total_items ? `${meta.total_items} items` + (meta.total_value > 0 ? ` worth ${money.format(meta.total_value)}` : "") : "";
-    $("#rooms").replaceChildren(
-      ...[{ name: "", label: "All rooms" }, ...meta.rooms.map((r) => ({ name: r.name, label: `${r.name} (${r.count})` }))].map((r) => h("button", {
-        class: "btn",
-        type: "button",
-        "aria-pressed": String(state.room === r.name),
-        onclick: () => {
-          state.room = r.name;
-          refresh();
-        }
-      }, r.label))
-    );
-    $("#rooms-list").replaceChildren(...meta.rooms.map((r) => h("option", { value: r.name })));
-    $("#cats-list").replaceChildren(...meta.categories.map((c) => h("option", { value: c })));
-    $("#grid").replaceChildren(...items.map(card));
+    renderTagGroup($("#rooms"), state.rooms, meta.rooms, "All rooms", meta.no_room_count || 0, "No room");
+    renderTagGroup($("#categories-filter"), state.categories, meta.categories, "All categories", meta.no_category_count || 0, "Uncategorized");
+    const hasFilters = !!(state.q || state.rooms.size || state.categories.size);
+    $("#clear-filters").hidden = !hasFilters;
+    $("#grid").replaceChildren(...renderRoomSections(items, meta));
     const empty = $("#empty");
     empty.hidden = items.length > 0;
-    empty.textContent = state.q || state.room ? "No items match. Try another search or room." : "Nothing here yet. Add your first item to start the inventory.";
+    empty.textContent = hasFilters ? "No items match these filters. Try adjusting or clearing tags." : "Nothing here yet. Add your first item to start the inventory.";
   } catch (e) {
     toast(e.message);
   }
 }
+$("#clear-filters").addEventListener("click", () => {
+  state.q = "";
+  $("#search").value = "";
+  state.rooms.clear();
+  state.categories.clear();
+  refresh();
+});
 var form = $("#item-form");
 function showPreview(src) {
   $("#preview").hidden = !src;
@@ -21171,12 +21262,18 @@ function openForm(item = null) {
   $("#form-title").textContent = item ? "Edit item" : "Add item";
   $("#delete-btn").hidden = !item;
   $("#edit-extras").hidden = !item;
+  populateItemSelects(item?.room ?? "", item?.category ?? "", item?.subcategory ?? "");
   if (item) {
-    for (const f of ["name", "room", "category", "quantity", "value", "purchase_date", "notes"]) form.elements[f].value = item[f] ?? "";
+    for (const f of ["name", "quantity", "value", "purchase_date", "notes"]) form.elements[f].value = item[f] ?? "";
   }
   showPreview(item?.image_url ? thumb(item.image_url) : null);
   $("#item-dialog").showModal();
 }
+$("#item-category").addEventListener("change", (e) => populateSubcategorySelect(e.target.value, ""));
+$("#go-manage-btn").addEventListener("click", () => {
+  $("#item-dialog").close();
+  showTab("manage");
+});
 async function shrink(file, max = 1280) {
   try {
     if (file.type === "image/gif") return file;
@@ -21210,7 +21307,7 @@ $("#add-btn").addEventListener("click", () => openForm());
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const fd = new FormData();
-  for (const f of ["name", "room", "category", "quantity", "value", "purchase_date", "notes"]) fd.append(f, form.elements[f].value);
+  for (const f of ["name", "room", "category", "subcategory", "quantity", "value", "purchase_date", "notes"]) fd.append(f, form.elements[f].value);
   if (state.newImage) fd.append("image", state.newImage);
   else if (state.removeImage) fd.append("remove_image", "true");
   const btn = $("#save-btn");
@@ -21283,6 +21380,8 @@ var KIND = { initial: "New item", in: "Entry", out: "Exit", adjust: "Adjustment"
 state.tab = "items";
 state.histKind = "";
 state.histItem = null;
+state.histFrom = "";
+state.histTo = "";
 function historyRow(m) {
   const sign = m.delta > 0 ? `+${m.delta}` : m.delta < 0 ? `\u2212${Math.abs(m.delta)}` : "0";
   return h(
@@ -21310,39 +21409,208 @@ function historyRow(m) {
   );
 }
 async function loadHistory() {
+  if (state.histFrom && state.histTo && state.histFrom > state.histTo) {
+    toast("Start date must be before or equal to end date");
+    return;
+  }
   try {
     const p = new URLSearchParams();
     if (state.histKind) p.set("kind", state.histKind);
     if (state.histItem) p.set("item_id", state.histItem.id);
+    if (state.histFrom) p.set("from", state.histFrom);
+    if (state.histTo) p.set("to", state.histTo);
+    p.set("tz_offset", String((/* @__PURE__ */ new Date()).getTimezoneOffset()));
     const rows = await api("/movements?" + p);
     $("#hist-item").hidden = !state.histItem;
     if (state.histItem) $("#hist-item").textContent = `Item: ${state.histItem.name} (clear filter)`;
+    syncClearDatesBtn();
     $("#hist-list").replaceChildren(...rows.map(historyRow));
-    $("#hist-empty").hidden = rows.length > 0;
+    const histEmpty = $("#hist-empty");
+    histEmpty.hidden = rows.length > 0;
+    const filtered = !!(state.histKind || state.histItem || state.histFrom || state.histTo);
+    histEmpty.textContent = filtered ? "No movements match the selected filters." : "No movements yet. Use + and \u2212 on an item to register entries and exits.";
   } catch (e) {
     toast(e.message);
   }
 }
+async function manageCall(fn, successMsg) {
+  try {
+    await fn();
+    if (successMsg) toast(successMsg);
+    await loadManage();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+function renderManageRooms(rooms) {
+  const list = $("#manage-rooms-list");
+  if (!rooms.length) {
+    list.replaceChildren(h("li", { class: "move user" }, h("span", { class: "sub" }, "No rooms registered yet.")));
+    return;
+  }
+  list.replaceChildren(...rooms.map((r) => h(
+    "li",
+    { class: "move user" },
+    h(
+      "span",
+      { class: "what" },
+      h("strong", {}, r.name),
+      h("span", { class: "sub" }, `${r.count} ${r.count === 1 ? "item" : "items"}${r.id ? "" : " (not registered yet)"}`)
+    ),
+    h(
+      "span",
+      { class: "row-actions" },
+      r.id ? [
+        h("button", { class: "btn", type: "button", onclick: () => {
+          const name = prompt("New room name", r.name);
+          if (name?.trim() && name.trim() !== r.name) manageCall(() => api(`/rooms/${r.id}`, jsonOpts("PUT", { name })), "Room renamed");
+        } }, "Rename"),
+        h("button", { class: "btn danger", type: "button", onclick: () => {
+          if (confirm(`Delete room "${r.name}"? Items in this room will have no room assigned.`)) {
+            manageCall(async () => {
+              await api(`/rooms/${r.id}`, { method: "DELETE" });
+              state.rooms.delete(r.name);
+            }, "Room deleted");
+          }
+        } }, "Delete")
+      ] : h("button", { class: "btn", type: "button", onclick: () => manageCall(() => api("/rooms", jsonOpts("POST", { name: r.name })), "Room registered") }, "Register")
+    )
+  )));
+}
+function renderManageCategories(categories) {
+  const list = $("#manage-categories-list");
+  if (!categories.length) {
+    list.replaceChildren(h("li", { class: "cat-block" }, h("span", { class: "sub" }, "No categories registered yet.")));
+    return;
+  }
+  list.replaceChildren(...categories.map((cat) => {
+    const subList = cat.subcategories.length ? h("ul", { class: "subcat-list" }, ...cat.subcategories.map((sub) => h(
+      "li",
+      { class: "subcat-row" },
+      h("span", {}, sub.name),
+      h(
+        "span",
+        { class: "row-actions" },
+        h("button", { class: "btn", type: "button", onclick: () => {
+          const name = prompt("New subcategory name", sub.name);
+          if (name?.trim() && name.trim() !== sub.name) manageCall(() => api(`/subcategories/${sub.id}`, jsonOpts("PUT", { name })), "Subcategory renamed");
+        } }, "Rename"),
+        h("button", { class: "btn danger", type: "button", onclick: () => {
+          if (confirm(`Delete subcategory "${sub.name}"? Associated items will have no subcategory.`)) {
+            manageCall(() => api(`/subcategories/${sub.id}`, { method: "DELETE" }), "Subcategory deleted");
+          }
+        } }, "Delete")
+      )
+    ))) : h("p", { class: "sub", style: "margin: 8px 0 0;" }, "No subcategories yet.");
+    return h(
+      "li",
+      { class: "cat-block" },
+      h(
+        "div",
+        { class: "cat-head" },
+        h(
+          "span",
+          { class: "what" },
+          h("strong", {}, cat.name),
+          h("span", { class: "sub" }, ` (${cat.subcategories.length} ${cat.subcategories.length === 1 ? "subcategory" : "subcategories"})`)
+        ),
+        h(
+          "span",
+          { class: "row-actions" },
+          h("button", { class: "btn", type: "button", onclick: () => {
+            const name = prompt(`New subcategory inside "${cat.name}"`);
+            if (name?.trim()) manageCall(() => api(`/categories/${cat.id}/subcategories`, jsonOpts("POST", { name })), "Subcategory added");
+          } }, "+ Subcategory"),
+          h("button", { class: "btn", type: "button", onclick: () => {
+            const name = prompt("New category name", cat.name);
+            if (name?.trim() && name.trim() !== cat.name) manageCall(() => api(`/categories/${cat.id}`, jsonOpts("PUT", { name })), "Category renamed");
+          } }, "Rename"),
+          h("button", { class: "btn danger", type: "button", onclick: () => {
+            if (confirm(`Delete category "${cat.name}" and all its subcategories? Associated items will become uncategorized.`)) {
+              manageCall(async () => {
+                await api(`/categories/${cat.id}`, { method: "DELETE" });
+                state.categories.delete(cat.name);
+              }, "Category deleted");
+            }
+          } }, "Delete")
+        )
+      ),
+      subList
+    );
+  }));
+}
+async function loadManage() {
+  try {
+    const meta = await api("/meta");
+    state.meta = meta;
+    renderManageRooms(meta.rooms);
+    renderManageCategories(meta.categories);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+$("#room-add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("#room-name-input");
+  const name = input.value.trim();
+  if (!name) return;
+  await manageCall(async () => {
+    await api("/rooms", jsonOpts("POST", { name }));
+    input.value = "";
+  }, "Room added");
+});
+$("#category-add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("#category-name-input");
+  const name = input.value.trim();
+  if (!name) return;
+  await manageCall(async () => {
+    await api("/categories", jsonOpts("POST", { name }));
+    input.value = "";
+  }, "Category added");
+});
 function showTab(tab) {
   state.tab = tab;
   $("#view-items").hidden = tab !== "items";
   $("#view-history").hidden = tab !== "history";
+  $("#view-manage").hidden = tab !== "manage";
+  $("#view-users").hidden = tab !== "users";
   $("#add-btn").hidden = tab !== "items";
   $("#tab-items").setAttribute("aria-pressed", String(tab === "items"));
   $("#tab-history").setAttribute("aria-pressed", String(tab === "history"));
-  $("#view-users").hidden = tab !== "users";
+  $("#tab-manage").setAttribute("aria-pressed", String(tab === "manage"));
   $("#tab-users").setAttribute("aria-pressed", String(tab === "users"));
   if (tab === "items") {
     $("#owner-filter").value = state.owner || "";
     refresh();
   } else if (tab === "history") loadHistory();
+  else if (tab === "manage") loadManage();
   else loadUsers();
 }
 $("#tab-items").addEventListener("click", () => showTab("items"));
 $("#tab-history").addEventListener("click", () => showTab("history"));
+$("#tab-manage").addEventListener("click", () => showTab("manage"));
 $("#tab-users").addEventListener("click", () => showTab("users"));
+function syncClearDatesBtn() {
+  $("#hist-clear-dates").hidden = !$("#hist-from").value && !$("#hist-to").value && !state.histFrom && !state.histTo;
+}
 $("#hist-kind").addEventListener("change", (e) => {
   state.histKind = e.target.value;
+  loadHistory();
+});
+$("#hist-from").addEventListener("change", syncClearDatesBtn);
+$("#hist-to").addEventListener("change", syncClearDatesBtn);
+$("#hist-search").addEventListener("click", () => {
+  state.histFrom = $("#hist-from").value;
+  state.histTo = $("#hist-to").value;
+  loadHistory();
+});
+$("#hist-clear-dates").addEventListener("click", () => {
+  state.histFrom = "";
+  state.histTo = "";
+  $("#hist-from").value = "";
+  $("#hist-to").value = "";
+  syncClearDatesBtn();
   loadHistory();
 });
 $("#hist-item").addEventListener("click", () => {
