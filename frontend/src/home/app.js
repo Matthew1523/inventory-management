@@ -1,3 +1,5 @@
+import { supabaseClient } from '../js/supabase.js';
+
 const CURRENCY = 'BRL'; // change to USD, EUR, ...
 const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: CURRENCY });
 const $ = (s) => document.querySelector(s);
@@ -21,35 +23,57 @@ function toast(msg) {
 }
 
 /* ---------- API ---------- */
-let pwPromise = null;
-function askPassword(wrong) {
-  if (pwPromise) return pwPromise;
-  pwPromise = new Promise((resolve) => {
-    $('#login-error').textContent = wrong ? 'That password did not work. Try again.' : '';
-    $('#login-password').value = '';
-    $('#login-dialog').showModal();
-    $('#login-form').onsubmit = (e) => {
+let loginPromise = null;
+function setDashboardVisible(visible) {
+  $('main').hidden = !visible;
+  $('#add-btn').hidden = !visible;
+  if (!visible) $('#summary').textContent = '';
+}
+function showLogin() {
+  setDashboardVisible(false);
+  if (loginPromise) return loginPromise;
+  loginPromise = new Promise(() => { // never resolves: a successful sign-in reloads the page
+    $('#login-error').textContent = '';
+    if (!$('#login-dialog').open) $('#login-dialog').showModal();
+    $('#login-form').onsubmit = async (e) => {
       e.preventDefault();
-      localStorage.setItem('hi_pw', $('#login-password').value);
-      $('#login-dialog').close(); pwPromise = null; resolve();
+      try {
+        const { error } = await supabaseClient.auth.signInWithPassword({
+          email: $('#login-email').value.trim(),
+          password: $('#login-password').value
+        });
+        if (error) throw new Error(error.message || 'Sign in failed');
+        location.reload();
+      } catch (err) { $('#login-error').textContent = err.message; }
     };
   });
-  return pwPromise;
+  return loginPromise;
 }
 $('#login-dialog').addEventListener('cancel', (e) => e.preventDefault());
 
+async function getAccessToken() {
+  const { data: { session }, error } = await supabaseClient.auth.getSession();
+  if (error || !session) return null;
+  return session.access_token;
+}
+
 async function api(path, opts = {}) {
-  const pw = localStorage.getItem('hi_pw');
-  const res = await fetch('/api' + path, { ...opts, headers: { ...(opts.headers || {}), ...(pw ? { 'x-app-password': pw } : {}) } });
-  if (res.status === 401) { await askPassword(!!pw); return api(path, opts); }
+  const token = await getAccessToken();
+  if (!token) return showLogin();
+  const headers = new Headers(opts.headers || {});
+  headers.set('Authorization', `Bearer ${token}`);
+  const res = await fetch('/api' + path, { ...opts, headers });
+  if (res.status === 401) return showLogin();
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+  if (!res.ok) throw new Error(data.error || data.message || 'Request failed');
   return data;
 }
 
 /* ---------- List ---------- */
-const thumb = (url) => url.replace('/upload/', '/upload/c_fill,w_480,h_360,q_auto,f_auto/');
+// Supabase serves the stored file as is (the browser already shrinks photos before upload).
+// Older photos still on Cloudinary keep their on-the-fly thumbnail.
+const thumb = (url) => (url.includes('res.cloudinary.com') ? url.replace('/upload/', '/upload/c_fill,w_480,h_360,q_auto,f_auto/') : url);
 
 function card(item) {
   const media = h('span', { class: 'media' },
@@ -58,6 +82,7 @@ function card(item) {
   const line = h('span', { class: 'line' },
     item.room && h('span', { class: 'tape' }, item.room),
     item.category,
+    item.owner_id && item.owner_id !== state.me?.id && h('span', {}, `Owner: ${item.owner_name ?? 'unknown'}`),
     item.value != null && h('span', {}, money.format(item.value)));
   return h('li', {},
     h('button', { class: 'card', type: 'button', onclick: () => openForm(item) },
@@ -73,6 +98,7 @@ async function refresh() {
     const params = new URLSearchParams();
     if (state.q) params.set('q', state.q);
     if (state.room) params.set('room', state.room);
+    if (state.owner) params.set('owner_id', state.owner);
     const [items, meta] = await Promise.all([api('/items?' + params), api('/meta')]);
     state.meta = meta;
     $('#summary').textContent = meta.total_items
@@ -110,7 +136,7 @@ function openForm(item = null) {
   $('#item-dialog').showModal();
 }
 
-async function shrink(file, max = 1600) { // phone photos are big; resize before upload
+async function shrink(file, max = 1280) { // phone photos are big; resize before upload
   try {
     if (file.type === 'image/gif') return file;
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -124,13 +150,9 @@ async function shrink(file, max = 1600) { // phone photos are big; resize before
 }
 
 $('#image').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-
-  state.newImage = await shrink(file);
-  state.removeImage = false;
-  showPreview(URL.createObjectURL(state.newImage));
-  e.target.value = '';
+  const file = e.target.files[0]; if (!file) return;
+  state.newImage = await shrink(file); state.removeImage = false;
+  showPreview(URL.createObjectURL(state.newImage)); e.target.value = '';
 });
 $('#remove-photo').addEventListener('click', () => { state.newImage = null; state.removeImage = true; showPreview(null); });
 $('#cancel-btn').addEventListener('click', () => $('#item-dialog').close());
@@ -193,7 +215,8 @@ function historyRow(m) {
   return h('li', { class: 'move' },
     h('span', { class: 'delta ' + (m.delta > 0 ? 'up' : m.delta < 0 ? 'down' : '') }, sign),
     h('span', { class: 'what' }, h('strong', {}, m.item_name),
-      h('span', { class: 'sub' }, [KIND[m.kind], m.reason, m.note].filter(Boolean).join(' – '))),
+      h('span', { class: 'sub' }, [KIND[m.kind], m.reason, m.note, m.actor_name && `by ${m.actor_name}`,
+        state.me.role === 'admin' && m.owner_name && m.owner_name !== m.actor_name ? `owner ${m.owner_name}` : null].filter(Boolean).join(' – '))),
     h('span', { class: 'when' }, new Date(m.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
       h('span', { class: 'sub' }, `Balance ${m.quantity_after}`)));
 }
@@ -218,10 +241,14 @@ function showTab(tab) {
   $('#add-btn').hidden = tab !== 'items';
   $('#tab-items').setAttribute('aria-pressed', String(tab === 'items'));
   $('#tab-history').setAttribute('aria-pressed', String(tab === 'history'));
-  if (tab === 'items') refresh(); else loadHistory();
+  $('#view-users').hidden = tab !== 'users';
+  $('#tab-users').setAttribute('aria-pressed', String(tab === 'users'));
+  if (tab === 'items') { $('#owner-filter').value = state.owner || ''; refresh(); }
+  else if (tab === 'history') loadHistory(); else loadUsers();
 }
 $('#tab-items').addEventListener('click', () => showTab('items'));
 $('#tab-history').addEventListener('click', () => showTab('history'));
+$('#tab-users').addEventListener('click', () => showTab('users'));
 $('#hist-kind').addEventListener('change', (e) => { state.histKind = e.target.value; loadHistory(); });
 $('#hist-item').addEventListener('click', () => { state.histItem = null; loadHistory(); });
 $('#history-btn').addEventListener('click', () => {
@@ -229,4 +256,123 @@ $('#history-btn').addEventListener('click', () => {
   $('#item-dialog').close(); showTab('history');
 });
 
-refresh();
+/* ---------- Account ---------- */
+state.me = null; state.owner = ''; state.users = []; state.groups = [];
+const roleLabel = { admin: 'Administrator', user: 'Regular user' };
+
+$('#account-btn').addEventListener('click', () => { $('#account-form').reset(); $('#account-msg').textContent = ''; $('#account-dialog').showModal(); });
+$('#account-close').addEventListener('click', () => $('#account-dialog').close());
+$('#account-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const next = new FormData(e.target).get('next');
+  try {
+    const { error } = await supabaseClient.auth.updateUser({ password: String(next) });
+    if (error) throw error;
+    $('#account-dialog').close();
+    toast('Password changed');
+  } catch (err) { $('#account-msg').textContent = err.message; }
+});
+$('#logout-btn').addEventListener('click', async () => {
+  try { await supabaseClient.auth.signOut(); } catch {}
+  location.href = '/login';
+});
+
+/* ---------- Admin: users and groups ---------- */
+function fillOwnerFilter() {
+  const sel = $('#owner-filter');
+  if (state.me?.role !== 'admin') return;
+  sel.hidden = false;
+  sel.replaceChildren(h('option', { value: '' }, 'All users'), ...state.users.map((u) => h('option', { value: u.id }, u.name)));
+  sel.value = state.owner || '';
+}
+$('#owner-filter').addEventListener('change', (e) => { state.owner = e.target.value; refresh(); });
+
+async function loadUsers() {
+  try {
+    const [users, groups] = await Promise.all([api('/admin/users'), api('/admin/groups')]);
+    state.users = users; state.groups = groups; fillOwnerFilter();
+    $('#group-list').replaceChildren(...(groups.length ? groups.map(groupRow)
+      : [h('li', { class: 'move' }, h('span', {}), h('span', { class: 'sub' }, 'No groups yet. Members of a group share the same inventory.'))]));
+    $('#user-list').replaceChildren(...users.map(userRow));
+  } catch (e) { toast(e.message); }
+}
+
+function groupRow(g) {
+  return h('li', { class: 'move' },
+    h('span', { class: 'delta' }, String(g.member_count)),
+    h('span', { class: 'what' }, h('strong', {}, g.name), h('span', { class: 'sub' }, g.member_count === 1 ? 'member' : 'members')),
+    h('span', { class: 'row-actions' },
+      h('button', { class: 'btn', type: 'button', onclick: () => renameGroup(g) }, 'Rename'),
+      h('button', { class: 'btn danger', type: 'button', onclick: () => deleteGroup(g) }, 'Delete')));
+}
+async function groupCall(fn) { try { await fn(); loadUsers(); } catch (e) { toast(e.message); } }
+$('#add-group').addEventListener('click', () => {
+  const name = prompt('Group name'); if (!name?.trim()) return;
+  groupCall(() => api('/admin/groups', jsonOpts('POST', { name })));
+});
+function renameGroup(g) {
+  const name = prompt('New group name', g.name); if (!name?.trim() || name === g.name) return;
+  groupCall(() => api(`/admin/groups/${g.id}`, jsonOpts('PUT', { name })));
+}
+function deleteGroup(g) {
+  if (!confirm(`Delete group "${g.name}"? Its members keep their own items but stop sharing them.`)) return;
+  groupCall(() => api(`/admin/groups/${g.id}`, { method: 'DELETE' }));
+}
+
+function userRow(u) {
+  const sel = h('select', { 'aria-label': `Group for ${u.name}`, onchange: (e) => saveUser(u, { group_id: e.target.value }) },
+    h('option', { value: '' }, 'No group'),
+    ...state.groups.map((g) => h('option', { value: g.id, selected: u.group_id === g.id }, g.name)));
+  return h('li', { class: 'move user' },
+    h('span', { class: 'what' },
+      h('strong', {}, u.name, ' ', h('span', { class: 'tape' }, roleLabel[u.role]), u.active ? '' : ' (inactive)'),
+      h('span', { class: 'sub' }, `${u.email} – ${u.item_count} items, ${money.format(u.total_value)}`)),
+    h('span', { class: 'row-actions' }, sel,
+      h('button', { class: 'btn', type: 'button', onclick: () => { state.owner = String(u.id); showTab('items'); } }, 'View items'),
+      h('button', { class: 'btn', type: 'button', onclick: () => openUser(u) }, 'Edit')));
+}
+
+async function saveUser(u, patch) {
+  const body = { name: u.name, email: u.email, role: u.role, group_id: u.group_id ?? '', active: u.active, ...patch };
+  try { await api(`/admin/users/${u.id}`, jsonOpts('PUT', body)); toast('User updated'); } catch (e) { toast(e.message); }
+  loadUsers();
+}
+
+const userForm = $('#user-form');
+function openUser(u = null) {
+  state.editingUser = u; userForm.reset(); $('#user-error').textContent = '';
+  $('#user-title').textContent = u ? 'Edit user' : 'Add user';
+  $('#user-group').replaceChildren(h('option', { value: '' }, 'No group'), ...state.groups.map((g) => h('option', { value: g.id }, g.name)));
+  const f = userForm.elements;
+  if (u) { f['name'].value = u.name; f['email'].value = u.email; f['role'].value = u.role; f['group_id'].value = u.group_id ?? ''; f['active'].checked = u.active; }
+  f['password'].required = !u;
+  $('#pw-hint').textContent = u ? 'Leave empty to keep the current password' : 'At least 8 characters';
+  $('#user-dialog').showModal();
+}
+$('#add-user').addEventListener('click', () => openUser());
+$('#user-cancel').addEventListener('click', () => $('#user-dialog').close());
+userForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = userForm.elements, editing = state.editingUser;
+  const body = { name: f['name'].value, email: f['email'].value, role: f['role'].value, group_id: f['group_id'].value,
+    password: f['password'].value, active: f['active'].checked };
+  try {
+    await api(editing ? `/admin/users/${editing.id}` : '/admin/users', jsonOpts(editing ? 'PUT' : 'POST', body));
+    $('#user-dialog').close(); toast('User saved'); loadUsers();
+  } catch (err) { $('#user-error').textContent = err.message; }
+});
+
+async function init() {
+  const token = await getAccessToken();
+  if (!token) return showLogin();
+  try {
+    state.me = await api('/auth/me');
+    if (!state.me) return;
+    setDashboardVisible(true);
+    $('#tab-users').hidden = state.me.role !== 'admin';
+    $('#account-who').textContent = `${state.me.name} (${state.me.email}) – ${roleLabel[state.me.role] || state.me.role}` + (state.me.group_name ? `, group ${state.me.group_name}` : '');
+    if (state.me.role === 'admin') { state.users = await api('/admin/users'); fillOwnerFilter(); }
+  } catch (e) { return toast(e.message); }
+  showTab('items');
+}
+init();

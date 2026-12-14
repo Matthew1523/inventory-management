@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Home Inventory</title>
   <meta name="theme-color" content="#0e6b66">
-  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="manifest" href="./src/home/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="./src/home/styles.css">
 </head>
 <body>
   <header class="top">
@@ -15,21 +15,25 @@
       <h1>Home Inventory</h1>
       <p id="summary" class="summary"></p>
     </div>
-    <button id="add-btn" class="btn primary" type="button">Add item</button>
+    <button id="add-btn" class="btn primary" type="button" hidden>Add item</button>
   </header>
 
-  <main>
+  <main hidden>
     <nav class="tabs" aria-label="Sections">
       <button id="tab-items" class="btn" type="button" aria-pressed="true">Items</button>
       <button id="tab-history" class="btn" type="button" aria-pressed="false">History</button>
+      <button id="tab-users" class="btn" type="button" aria-pressed="false" hidden>Users</button>
+      <span class="spacer"></span>
+      <button id="account-btn" class="btn" type="button">Account</button>
     </nav>
     <section id="view-items">
-    <div class="tools">
-      <input id="search" type="search" placeholder="Search name, category or notes" aria-label="Search items">
-      <div id="rooms" class="rooms" role="group" aria-label="Filter by room"></div>
-    </div>
-    <ul id="grid" class="grid"></ul>
-    <p id="empty" class="empty" hidden></p>
+      <div class="tools">
+        <input id="search" type="search" placeholder="Search name, category or notes" aria-label="Search items">
+        <select id="owner-filter" aria-label="Filter by owner" hidden></select>
+        <div id="rooms" class="rooms" role="group" aria-label="Filter by room"></div>
+      </div>
+      <ul id="grid" class="grid"></ul>
+      <p id="empty" class="empty" hidden></p>
     </section>
     <section id="view-history" hidden>
       <div class="tools hist-tools">
@@ -41,6 +45,16 @@
       </div>
       <ul id="hist-list" class="hist"></ul>
       <p id="hist-empty" class="empty" hidden>No movements yet. Use + and − on an item to register entries and exits.</p>
+    </section>
+    <section id="view-users" hidden>
+      <div class="tools hist-tools">
+        <button id="add-user" class="btn primary" type="button">Add user</button>
+        <button id="add-group" class="btn" type="button">Add group</button>
+      </div>
+      <h2 class="sect">Groups</h2>
+      <ul id="group-list" class="hist"></ul>
+      <h2 class="sect">Users</h2>
+      <ul id="user-list" class="hist"></ul>
     </section>
   </main>
 
@@ -81,6 +95,36 @@
     </form>
   </dialog>
 
+  <dialog id="user-dialog" aria-labelledby="user-title">
+    <form id="user-form">
+      <h2 id="user-title">Add user</h2>
+      <label>Name <input name="name" required maxlength="100"></label>
+      <label>Email <input name="email" type="email" required></label>
+      <div class="row">
+        <label>Role <select name="role"><option value="user">Regular user</option><option value="admin">Administrator</option></select></label>
+        <label>Group <select name="group_id" id="user-group"></select></label>
+      </div>
+      <label>Password <input name="password" type="password" minlength="8" autocomplete="new-password"><small id="pw-hint" class="sub"></small></label>
+      <label class="check"><input name="active" type="checkbox" checked> Active (can sign in)</label>
+      <p id="user-error" class="error" role="alert"></p>
+      <div class="actions"><span class="spacer"></span><button id="user-cancel" class="btn" type="button">Cancel</button><button class="btn primary" type="submit">Save user</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <form id="account-form">
+      <h2 id="account-title">Account</h2>
+      <p id="account-who" class="summary"></p>
+      <label>Current password <input name="current" type="password" required autocomplete="current-password"></label>
+      <label>New password <input name="next" type="password" required minlength="8" autocomplete="new-password"></label>
+      <p id="account-msg" class="error" role="alert"></p>
+      <div class="actions">
+        <button id="logout-btn" class="btn" type="button">Sign out</button><span class="spacer"></span>
+        <button id="account-close" class="btn" type="button">Close</button><button class="btn primary" type="submit">Change password</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="move-dialog" aria-labelledby="move-title">
     <form id="move-form">
       <h2 id="move-title">Register entry or exit</h2>
@@ -106,14 +150,15 @@
 
   <dialog id="login-dialog" aria-labelledby="login-title">
     <form id="login-form">
-      <h2 id="login-title">Enter the app password</h2>
+      <h2 id="login-title">Sign in</h2>
+      <label>Email <input id="login-email" type="email" required autocomplete="username"></label>
       <label>Password <input id="login-password" type="password" required autocomplete="current-password"></label>
       <p id="login-error" class="error" role="alert"></p>
-      <div class="actions"><span class="spacer"></span><button class="btn primary" type="submit">Unlock</button></div>
+      <div class="actions"><span class="spacer"></span><button class="btn primary" type="submit">Sign in</button></div>
     </form>
   </dialog>
 
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/dist/home.js"></script>
 </body>
 </html>
