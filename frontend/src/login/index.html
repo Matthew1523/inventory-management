@@ -1,63 +1,83 @@
-
-
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Home Inventory</title>
-
+    <meta name="theme-color" content="#0e6b66">
+    <title>Entrar · Home Inventory</title>
+    <link rel="stylesheet" href="/src/login/styles.css">
 </head>
-
 <body>
 
-    <main class="container">
-        <h1>Home Inventory</h1>
+    <main class="auth-card">
+        <header class="brand">
+            <div class="brand-mark" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 10.5L12 3l9 7.5"></path>
+                    <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
+                    <path d="M9 21v-6h6v6"></path>
+                </svg>
+            </div>
+            <h1>Home Inventory</h1>
+            <p class="subtitle">Organize seus itens, cômodos e movimentações</p>
+        </header>
 
         <section id="login-section">
-            <h2>Entrar</h2>
+            <h2 class="section-title">Entrar na sua conta</h2>
 
             <form id="login-form">
-                <input
-                    type="email"
-                    id="email"
-                    placeholder="Email"
-                    required
-                >
+                <label class="field" for="email">
+                    <span class="field-label">Email</span>
+                    <input
+                        type="email"
+                        id="email"
+                        name="email"
+                        placeholder="seuemail@exemplo.com"
+                        autocomplete="username"
+                        required
+                    >
+                </label>
 
-                <input
-                    type="password"
-                    id="password"
-                    placeholder="Password"
-                    required
-                >
+                <label class="field" for="password">
+                    <span class="field-label">Senha</span>
+                    <span class="password-wrap">
+                        <input
+                            type="password"
+                            id="password"
+                            name="password"
+                            placeholder="••••••••"
+                            autocomplete="current-password"
+                            required
+                        >
+                        <button type="button" id="toggle-password" class="toggle-pw" aria-label="Mostrar senha">Mostrar</button>
+                    </span>
+                </label>
 
-                <button type="submit">Entrar</button>
+                <button type="submit" id="login-submit" class="btn primary">Entrar</button>
             </form>
         </section>
 
         <section id="profile-section" hidden>
-            <h2>Área protegida</h2>
+            <h2 class="section-title">Sessão ativa</h2>
 
-            <p id="user-email"></p>
+            <p id="user-email" class="session-email"></p>
 
-            <button id="profile-btn">
-                Consultar perfil no Express
-            </button>
+            <div class="profile-actions">
+                <a class="btn primary" href="/dashboard">Ir para o dashboard</a>
+                <button type="button" id="profile-btn" class="btn">Consultar perfil no Express</button>
+                <button type="button" id="logout-btn" class="btn danger">Sair</button>
+            </div>
 
-            <pre id="profile-result"></pre>
-
-            <button id="logout-btn">Sair</button>
+            <pre id="profile-result" class="profile-result"></pre>
         </section>
 
-        <p id="message"></p>
+        <p id="message" class="message" role="status" aria-live="polite"></p>
+
+        <footer class="auth-footer">
+            Acesso protegido via Supabase Auth
+        </footer>
     </main>
 
-
     <script type="module" src="/dist/login.js"></script>
-
-
-
-
 </body>
 </html>

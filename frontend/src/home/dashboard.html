@@ -21,6 +21,7 @@
   <main hidden>
     <nav class="tabs" aria-label="Sections">
       <button id="tab-items" class="btn" type="button" aria-pressed="true">Items</button>
+      <button id="tab-charts" class="btn" type="button" aria-pressed="false">Charts</button>
       <button id="tab-history" class="btn" type="button" aria-pressed="false">History</button>
       <button id="tab-manage" class="btn" type="button" aria-pressed="false">Rooms &amp; Categories</button>
       <button id="tab-users" class="btn" type="button" aria-pressed="false" hidden>Users</button>
@@ -31,6 +32,18 @@
       <div class="tools filters-panel">
         <div class="search-row">
           <input id="search" type="search" placeholder="Search name, category, subcategory or notes" aria-label="Search items">
+          <select id="sort" aria-label="Sort items">
+            <option value="name_asc" selected>Name (A–Z)</option>
+            <option value="name_desc">Name (Z–A)</option>
+            <option value="qty_desc">Quantity (high–low)</option>
+            <option value="qty_asc">Quantity (low–high)</option>
+            <option value="value_desc">Value (high–low)</option>
+            <option value="value_asc">Value (low–high)</option>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="purchase_desc">Purchase date (newest)</option>
+            <option value="purchase_asc">Purchase date (oldest)</option>
+          </select>
           <select id="owner-filter" aria-label="Filter by owner" hidden></select>
           <button id="clear-filters" class="btn ghost" type="button" hidden>Clear filters</button>
         </div>
@@ -46,6 +59,41 @@
       <div id="grid" class="room-sections"></div>
       <p id="empty" class="empty" hidden></p>
     </section>
+    <section id="view-charts" hidden>
+      <div id="charts-kpis" class="kpi-grid"></div>
+      <div class="chart-card">
+        <div class="chart-header">
+          <div>
+            <h2 class="chart-title">Items by Category</h2>
+            <p id="chart-subtitle" class="sub">Sum of item quantities per category</p>
+          </div>
+          <div class="chart-metric-group" role="group" aria-label="Chart metric">
+            <button id="chart-metric-units" class="tag-btn" type="button" data-metric="units" aria-pressed="true">Units</button>
+            <button id="chart-metric-items" class="tag-btn" type="button" data-metric="items" aria-pressed="false">Items</button>
+            <button id="chart-metric-value" class="tag-btn" type="button" data-metric="value" aria-pressed="false">Value</button>
+          </div>
+        </div>
+        <div id="chart-container" class="chart-container"></div>
+        <p id="chart-empty" class="empty" hidden>No items yet. Add items to see category charts.</p>
+      </div>
+      <div id="chart-breakdown" class="chart-card" hidden>
+        <h3 class="sect">Category breakdown</h3>
+        <div class="table-wrap">
+          <table class="breakdown-table">
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th class="num">Items</th>
+                <th class="num">Total units</th>
+                <th class="num">Share</th>
+                <th class="num">Total value</th>
+              </tr>
+            </thead>
+            <tbody id="chart-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
     <section id="view-history" hidden>
       <div class="tools hist-tools">
         <select id="hist-kind" aria-label="Filter by movement type">
@@ -59,7 +107,7 @@
         <button id="hist-item" class="btn" type="button" hidden></button>
       </div>
       <ul id="hist-list" class="hist"></ul>
-      <p id="hist-empty" class="empty" hidden>No movements yet. Use + and − on an item to register entries and exits.</p>
+      <p id="hist-empty" class="empty" hidden>No movements yet. Open an item to adjust quantity or register entries and exits.</p>
     </section>
     <section id="view-manage" hidden>
       <div class="manage-grid">
@@ -111,7 +159,13 @@
       <label>Subcategory <select name="subcategory" id="item-subcategory"></select></label>
       <p class="sub manage-hint">Need another option? <button id="go-manage-btn" class="link-btn" type="button">Manage rooms &amp; categories</button></p>
       <div class="row">
-        <label>Quantity <input name="quantity" type="number" min="0" step="1" value="1" inputmode="numeric"></label>
+        <label>Quantity
+          <span class="modal-stepper">
+            <button id="qty-dec" class="btn" type="button" aria-label="Decrease quantity">−</button>
+            <input id="item-quantity" name="quantity" type="number" min="0" step="1" value="1" inputmode="numeric">
+            <button id="qty-inc" class="btn" type="button" aria-label="Increase quantity">+</button>
+          </span>
+        </label>
         <label>Value each <input name="value" type="number" min="0" step="0.01" inputmode="decimal"></label>
       </div>
       <label>Purchase date <input name="purchase_date" type="date"></label>
@@ -128,6 +182,18 @@
         <button id="save-btn" class="btn primary" type="submit">Save item</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="confirm-changes-dialog" aria-labelledby="confirm-changes-title">
+    <h2 id="confirm-changes-title">Confirm changes</h2>
+    <p id="confirm-changes-desc" class="sub"></p>
+    <ul id="confirm-changes-list" class="diff-list"></ul>
+    <p id="confirm-changes-error" class="error" role="alert"></p>
+    <div class="actions">
+      <span class="spacer"></span>
+      <button id="confirm-changes-cancel" class="btn" type="button">Back to edit</button>
+      <button id="confirm-changes-submit" class="btn primary" type="button">Confirm changes</button>
+    </div>
   </dialog>
 
   <dialog id="user-dialog" aria-labelledby="user-title">

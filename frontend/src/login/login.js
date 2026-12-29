@@ -1,38 +1,64 @@
-
-
 import { supabaseClient } from '../js/supabase.js'
 
 const loginForm = document.querySelector('#login-form')
+const loginSubmit = document.querySelector('#login-submit')
 const loginSection = document.querySelector('#login-section')
 const profileSection = document.querySelector('#profile-section')
+
+const passwordInput = document.querySelector('#password')
+const togglePasswordBtn = document.querySelector('#toggle-password')
 
 const message = document.querySelector('#message')
 const userEmail = document.querySelector('#user-email')
 const profileResult = document.querySelector('#profile-result')
 
-const API_URL = 'http://localhost:3000/api/users'
+const API_URL = '/api/users'
+
+function setMessage(text, type = '') {
+    message.textContent = text
+    message.className = type ? `message is-${type}` : 'message'
+}
+
+// MOSTRAR / OCULTAR SENHA
+if (togglePasswordBtn) {
+    togglePasswordBtn.addEventListener('click', () => {
+        const show = passwordInput.type === 'password'
+        passwordInput.type = show ? 'text' : 'password'
+        togglePasswordBtn.textContent = show ? 'Ocultar' : 'Mostrar'
+        togglePasswordBtn.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha')
+    })
+}
 
 // LOGIN
 loginForm.addEventListener('submit', async (event) => {
     event.preventDefault()
 
-    const email = document.querySelector('#email').value
-    const password = document.querySelector('#password').value
+    const email = document.querySelector('#email').value.trim()
+    const password = passwordInput.value
 
-    message.textContent = 'A autenticar...'
+    setMessage('A autenticar...', 'loading')
+    loginSubmit.disabled = true
+    loginSubmit.textContent = 'Entrando...'
 
-    const { data, error } = await supabaseClient.auth.signInWithPassword({
-        email,
-        password
-    })
+    try {
+        const { error } = await supabaseClient.auth.signInWithPassword({
+            email,
+            password
+        })
 
-    if (error) {
-        message.textContent = error.message
-        return
+        if (error) {
+            setMessage(error.message, 'error')
+            return
+        }
+
+        setMessage('Login realizado com sucesso! Redirecionando...', 'success')
+        window.location.href = '/dashboard'
+    } catch {
+        setMessage('Não foi possível conectar ao serviço de autenticação.', 'error')
+    } finally {
+        loginSubmit.disabled = false
+        loginSubmit.textContent = 'Entrar'
     }
-
-    message.textContent = 'Login realizado com sucesso!'
-    window.location.href = '/dashboard'
 })
 
 // MOSTRAR PERFIL
@@ -45,13 +71,13 @@ function showProfile(user) {
 
 // CONSULTAR PERFIL NO EXPRESS
 document.querySelector('#profile-btn').addEventListener('click', async () => {
-    message.textContent = 'A consultar perfil...'
+    setMessage('A consultar perfil...', 'loading')
 
     const { data: { session }, error } =
         await supabaseClient.auth.getSession()
 
     if (error || !session) {
-        message.textContent = 'Sessão não encontrada.'
+        setMessage('Sessão não encontrada.', 'error')
         return
     }
 
@@ -66,15 +92,15 @@ document.querySelector('#profile-btn').addEventListener('click', async () => {
         const result = await response.json()
 
         if (!response.ok) {
-            message.textContent = result.message
+            setMessage(result.message || result.error || 'Erro ao carregar perfil.', 'error')
             return
         }
 
         profileResult.textContent = JSON.stringify(result, null, 2)
-        message.textContent = 'Perfil carregado com sucesso!'
+        setMessage('Perfil carregado com sucesso!', 'success')
 
     } catch (error) {
-        message.textContent = 'Não foi possível conectar ao servidor.'
+        setMessage('Não foi possível conectar ao servidor.', 'error')
         console.error(error)
     }
 })
@@ -84,7 +110,7 @@ document.querySelector('#logout-btn').addEventListener('click', async () => {
     const { error } = await supabaseClient.auth.signOut()
 
     if (error) {
-        message.textContent = error.message
+        setMessage(error.message, 'error')
         return
     }
 
@@ -92,7 +118,7 @@ document.querySelector('#logout-btn').addEventListener('click', async () => {
     loginSection.hidden = false
 
     profileResult.textContent = ''
-    message.textContent = 'Sessão encerrada.'
+    setMessage('Sessão encerrada.', 'success')
 })
 
 // RESTAURAR SESSÃO
@@ -101,7 +127,7 @@ async function restoreSession() {
         await supabaseClient.auth.getSession()
 
     if (error) {
-        message.textContent = error.message
+        setMessage(error.message, 'error')
         return
     }
 

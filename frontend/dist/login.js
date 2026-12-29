@@ -21026,27 +21026,51 @@ var supabaseClient = createClient(
 
 // frontend/src/login/login.js
 var loginForm = document.querySelector("#login-form");
+var loginSubmit = document.querySelector("#login-submit");
 var loginSection = document.querySelector("#login-section");
 var profileSection = document.querySelector("#profile-section");
+var passwordInput = document.querySelector("#password");
+var togglePasswordBtn = document.querySelector("#toggle-password");
 var message = document.querySelector("#message");
 var userEmail = document.querySelector("#user-email");
 var profileResult = document.querySelector("#profile-result");
-var API_URL = "http://localhost:3000/api/users";
+var API_URL = "/api/users";
+function setMessage(text, type = "") {
+  message.textContent = text;
+  message.className = type ? `message is-${type}` : "message";
+}
+if (togglePasswordBtn) {
+  togglePasswordBtn.addEventListener("click", () => {
+    const show = passwordInput.type === "password";
+    passwordInput.type = show ? "text" : "password";
+    togglePasswordBtn.textContent = show ? "Ocultar" : "Mostrar";
+    togglePasswordBtn.setAttribute("aria-label", show ? "Ocultar senha" : "Mostrar senha");
+  });
+}
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const email = document.querySelector("#email").value;
-  const password = document.querySelector("#password").value;
-  message.textContent = "A autenticar...";
-  const { data, error } = await supabaseClient.auth.signInWithPassword({
-    email,
-    password
-  });
-  if (error) {
-    message.textContent = error.message;
-    return;
+  const email = document.querySelector("#email").value.trim();
+  const password = passwordInput.value;
+  setMessage("A autenticar...", "loading");
+  loginSubmit.disabled = true;
+  loginSubmit.textContent = "Entrando...";
+  try {
+    const { error } = await supabaseClient.auth.signInWithPassword({
+      email,
+      password
+    });
+    if (error) {
+      setMessage(error.message, "error");
+      return;
+    }
+    setMessage("Login realizado com sucesso! Redirecionando...", "success");
+    window.location.href = "/dashboard";
+  } catch {
+    setMessage("N\xE3o foi poss\xEDvel conectar ao servi\xE7o de autentica\xE7\xE3o.", "error");
+  } finally {
+    loginSubmit.disabled = false;
+    loginSubmit.textContent = "Entrar";
   }
-  message.textContent = "Login realizado com sucesso!";
-  window.location.href = "/dashboard";
 });
 function showProfile(user) {
   loginSection.hidden = true;
@@ -21054,10 +21078,10 @@ function showProfile(user) {
   userEmail.textContent = `Utilizador: ${user.email}`;
 }
 document.querySelector("#profile-btn").addEventListener("click", async () => {
-  message.textContent = "A consultar perfil...";
+  setMessage("A consultar perfil...", "loading");
   const { data: { session }, error } = await supabaseClient.auth.getSession();
   if (error || !session) {
-    message.textContent = "Sess\xE3o n\xE3o encontrada.";
+    setMessage("Sess\xE3o n\xE3o encontrada.", "error");
     return;
   }
   try {
@@ -21069,31 +21093,31 @@ document.querySelector("#profile-btn").addEventListener("click", async () => {
     });
     const result = await response.json();
     if (!response.ok) {
-      message.textContent = result.message;
+      setMessage(result.message || result.error || "Erro ao carregar perfil.", "error");
       return;
     }
     profileResult.textContent = JSON.stringify(result, null, 2);
-    message.textContent = "Perfil carregado com sucesso!";
+    setMessage("Perfil carregado com sucesso!", "success");
   } catch (error2) {
-    message.textContent = "N\xE3o foi poss\xEDvel conectar ao servidor.";
+    setMessage("N\xE3o foi poss\xEDvel conectar ao servidor.", "error");
     console.error(error2);
   }
 });
 document.querySelector("#logout-btn").addEventListener("click", async () => {
   const { error } = await supabaseClient.auth.signOut();
   if (error) {
-    message.textContent = error.message;
+    setMessage(error.message, "error");
     return;
   }
   profileSection.hidden = true;
   loginSection.hidden = false;
   profileResult.textContent = "";
-  message.textContent = "Sess\xE3o encerrada.";
+  setMessage("Sess\xE3o encerrada.", "success");
 });
 async function restoreSession() {
   const { data: { session }, error } = await supabaseClient.auth.getSession();
   if (error) {
-    message.textContent = error.message;
+    setMessage(error.message, "error");
     return;
   }
   if (session) {

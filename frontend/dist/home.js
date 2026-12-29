@@ -21030,8 +21030,12 @@ var money = new Intl.NumberFormat(void 0, { style: "currency", currency: CURRENC
 var $ = (s) => document.querySelector(s);
 var state = {
   q: "",
+  sort: "name_asc",
   rooms: /* @__PURE__ */ new Set(),
   categories: /* @__PURE__ */ new Set(),
+  chartMetric: "units",
+  chartItems: [],
+  pendingSave: null,
   editing: null,
   newImage: null,
   removeImage: false,
@@ -21123,14 +21127,13 @@ function card(item) {
       "button",
       { class: "card", type: "button", onclick: () => openForm(item) },
       media,
-      h("span", { class: "body" }, h("span", { class: "name" }, item.name), line)
-    ),
-    h(
-      "div",
-      { class: "stepper" },
-      h("button", { class: "btn", type: "button", "aria-label": `Remove one ${item.name}`, disabled: item.quantity < 1, onclick: () => quickMove(item, "out") }, "\u2212"),
-      h("span", { class: "qty" }, `Qty ${item.quantity}`),
-      h("button", { class: "btn", type: "button", "aria-label": `Add one ${item.name}`, onclick: () => quickMove(item, "in") }, "+")
+      h("span", { class: "body" }, h("span", { class: "name" }, item.name), line),
+      h(
+        "span",
+        { class: "card-meta" },
+        h("span", { class: "qty-badge" }, `Qty ${item.quantity}`),
+        h("span", { class: "card-meta-hint" }, "Edit \u203A")
+      )
     )
   );
 }
@@ -21190,7 +21193,7 @@ function renderRoomSections(items, meta) {
       h(
         "header",
         { class: "room-header" },
-        h("h2", { class: "room-title" }, h("span", { class: "room-dot", "aria-hidden": "true" }), unassigned ? "No room" : key),
+        h("h2", { class: "room-title" }, unassigned ? "No room" : key),
         h("span", { class: "room-stats" }, statsParts.join(" \xB7 "))
       ),
       h("ul", { class: "grid" }, ...groupItems.map(card))
@@ -21221,6 +21224,7 @@ function populateItemSelects(room = "", category = "", subcategory = "") {
 async function refresh() {
   try {
     const params = new URLSearchParams();
+    params.set("sort", state.sort);
     if (state.q) params.set("q", state.q);
     if (state.rooms.size) params.set("rooms", Array.from(state.rooms).join(","));
     if (state.categories.size) params.set("categories", Array.from(state.categories).join(","));
@@ -21240,6 +21244,10 @@ async function refresh() {
     toast(e.message);
   }
 }
+$("#sort").addEventListener("change", (e) => {
+  state.sort = e.target.value;
+  refresh();
+});
 $("#clear-filters").addEventListener("click", () => {
   state.q = "";
   $("#search").value = "";
@@ -21304,25 +21312,154 @@ $("#remove-photo").addEventListener("click", () => {
 });
 $("#cancel-btn").addEventListener("click", () => $("#item-dialog").close());
 $("#add-btn").addEventListener("click", () => openForm());
-form.addEventListener("submit", async (e) => {
+function adjustModalQty(delta) {
+  const input = $("#item-quantity");
+  const current = Number.parseInt(input.value, 10);
+  const next = Math.max(0, (Number.isFinite(current) ? current : 0) + delta);
+  input.value = String(next);
+}
+$("#qty-dec").addEventListener("click", () => adjustModalQty(-1));
+$("#qty-inc").addEventListener("click", () => adjustModalQty(1));
+var FIELD_LABELS = {
+  name: "Name",
+  room: "Room",
+  category: "Category",
+  subcategory: "Subcategory",
+  quantity: "Quantity",
+  value: "Value each",
+  purchase_date: "Purchase date",
+  notes: "Notes"
+};
+function formatFieldValue(field, val) {
+  if (val === "" || val == null) return "\u2014";
+  if (field === "value") return money.format(Number(val));
+  return String(val);
+}
+function buildFormChanges(editing, next) {
+  const changes = [];
+  if (!editing) {
+    for (const f of ["name", "room", "category", "subcategory", "quantity", "value", "purchase_date", "notes"]) {
+      if (f === "name" || f === "quantity" || next[f] !== "") {
+        changes.push({ label: FIELD_LABELS[f], oldVal: null, newVal: formatFieldValue(f, next[f]), delta: null });
+      }
+    }
+    if (state.newImage) changes.push({ label: "Photo", oldVal: null, newVal: "New photo attached", delta: null });
+    return changes;
+  }
+  for (const f of ["name", "room", "category", "subcategory", "quantity", "value", "purchase_date", "notes"]) {
+    const oldRaw = editing[f] ?? "";
+    const newRaw = next[f] ?? "";
+    let changed = false;
+    let delta = null;
+    if (f === "quantity") {
+      const o = Number(oldRaw) || 0;
+      const n = Number(newRaw) || 0;
+      changed = o !== n;
+      if (changed) delta = n - o;
+    } else if (f === "value") {
+      const o = oldRaw === "" ? null : Number(oldRaw);
+      const n = newRaw === "" ? null : Number(newRaw);
+      changed = o !== n;
+    } else {
+      changed = String(oldRaw).trim() !== String(newRaw).trim();
+    }
+    if (changed) {
+      changes.push({
+        label: FIELD_LABELS[f],
+        oldVal: formatFieldValue(f, oldRaw),
+        newVal: formatFieldValue(f, newRaw),
+        delta
+      });
+    }
+  }
+  if (state.newImage) {
+    changes.push({ label: "Photo", oldVal: editing.image_url ? "Current photo" : "No photo", newVal: "New photo", delta: null });
+  } else if (state.removeImage && editing.image_url) {
+    changes.push({ label: "Photo", oldVal: "Current photo", newVal: "Removed", delta: null });
+  }
+  return changes;
+}
+form.addEventListener("submit", (e) => {
   e.preventDefault();
+  $("#form-error").textContent = "";
+  const next = {};
   const fd = new FormData();
-  for (const f of ["name", "room", "category", "subcategory", "quantity", "value", "purchase_date", "notes"]) fd.append(f, form.elements[f].value);
+  for (const f of ["name", "room", "category", "subcategory", "quantity", "value", "purchase_date", "notes"]) {
+    next[f] = form.elements[f].value.trim();
+    fd.append(f, next[f]);
+  }
+  if (!next.name) {
+    $("#form-error").textContent = "Name is required";
+    return;
+  }
+  const qty = next.quantity === "" ? 1 : Number(next.quantity);
+  if (!Number.isInteger(qty) || qty < 0) {
+    $("#form-error").textContent = "Quantity must be a whole number, 0 or more";
+    return;
+  }
+  next.quantity = String(qty);
+  if (next.value !== "" && (!Number.isFinite(Number(next.value)) || Number(next.value) < 0)) {
+    $("#form-error").textContent = "Value must be a number, 0 or more";
+    return;
+  }
   if (state.newImage) fd.append("image", state.newImage);
   else if (state.removeImage) fd.append("remove_image", "true");
-  const btn = $("#save-btn");
+  const isEdit = !!state.editing;
+  const changes = buildFormChanges(state.editing, next);
+  if (isEdit && !changes.length) {
+    toast("No changes to save");
+    return;
+  }
+  state.pendingSave = {
+    url: isEdit ? `/items/${state.editing.id}` : "/items",
+    method: isEdit ? "PUT" : "POST",
+    fd,
+    isEdit
+  };
+  $("#confirm-changes-title").textContent = isEdit ? "Confirm changes" : "Confirm new item";
+  $("#confirm-changes-desc").textContent = isEdit ? `Review the updates for "${state.editing.name}" before saving:` : "Review the item details before adding it to your inventory:";
+  $("#confirm-changes-submit").textContent = isEdit ? "Confirm changes" : "Add item";
+  $("#confirm-changes-error").textContent = "";
+  $("#confirm-changes-list").replaceChildren(...changes.map((c) => {
+    const valRow = c.oldVal == null ? h("span", { class: "diff-values" }, h("span", { class: "diff-new" }, c.newVal)) : h(
+      "span",
+      { class: "diff-values" },
+      h("span", { class: "diff-old" }, c.oldVal),
+      h("span", { class: "diff-arrow", "aria-hidden": "true" }, "\u2192"),
+      h("span", { class: "diff-new" }, c.newVal),
+      c.delta != null && h(
+        "span",
+        { class: "diff-delta " + (c.delta > 0 ? "up" : "down") },
+        c.delta > 0 ? `+${c.delta}` : `\u2212${Math.abs(c.delta)}`
+      )
+    );
+    return h("li", { class: "diff-item" }, h("span", { class: "diff-field" }, c.label), valRow);
+  }));
+  $("#confirm-changes-dialog").showModal();
+});
+$("#confirm-changes-cancel").addEventListener("click", () => {
+  state.pendingSave = null;
+  $("#confirm-changes-dialog").close();
+});
+$("#confirm-changes-submit").addEventListener("click", async () => {
+  if (!state.pendingSave) return;
+  const { url, method, fd, isEdit } = state.pendingSave;
+  const btn = $("#confirm-changes-submit");
   btn.disabled = true;
   btn.textContent = "Saving\u2026";
+  $("#confirm-changes-error").textContent = "";
   try {
-    await api(state.editing ? `/items/${state.editing.id}` : "/items", { method: state.editing ? "PUT" : "POST", body: fd });
+    await api(url, { method, body: fd });
+    state.pendingSave = null;
+    $("#confirm-changes-dialog").close();
     $("#item-dialog").close();
-    toast("Item saved");
+    toast(isEdit ? "Item updated" : "Item added");
     refresh();
   } catch (err) {
-    $("#form-error").textContent = err.message;
+    $("#confirm-changes-error").textContent = err.message;
   } finally {
     btn.disabled = false;
-    btn.textContent = "Save item";
+    btn.textContent = isEdit ? "Confirm changes" : "Add item";
   }
 });
 $("#delete-btn").addEventListener("click", async () => {
@@ -21345,14 +21482,6 @@ $("#search").addEventListener("input", (e) => {
   }, 250);
 });
 var jsonOpts = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-async function quickMove(item, type) {
-  try {
-    await api(`/items/${item.id}/movements`, jsonOpts("POST", { type, amount: 1 }));
-    refresh();
-  } catch (e) {
-    toast(e.message);
-  }
-}
 var moveForm = $("#move-form");
 function openMove(item) {
   state.moving = item;
@@ -21428,7 +21557,7 @@ async function loadHistory() {
     const histEmpty = $("#hist-empty");
     histEmpty.hidden = rows.length > 0;
     const filtered = !!(state.histKind || state.histItem || state.histFrom || state.histTo);
-    histEmpty.textContent = filtered ? "No movements match the selected filters." : "No movements yet. Use + and \u2212 on an item to register entries and exits.";
+    histEmpty.textContent = filtered ? "No movements match the selected filters." : "No movements yet. Open an item to adjust quantity or register entries and exits.";
   } catch (e) {
     toast(e.message);
   }
@@ -21569,25 +21698,217 @@ $("#category-add-form").addEventListener("submit", async (e) => {
     input.value = "";
   }, "Category added");
 });
+function formatMetric(metric, value) {
+  if (metric === "value") return money.format(value);
+  return String(value);
+}
+function niceMax(value) {
+  if (value <= 0) return 4;
+  const rawStep = value / 4;
+  const mag = 10 ** Math.floor(Math.log10(rawStep));
+  const norm = rawStep / mag;
+  const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  return niceNorm * mag * 4;
+}
+var ITEM_PALETTE = [
+  "#0e6b66",
+  "#e09f2d",
+  "#4c78a8",
+  "#c75b46",
+  "#6b8e55",
+  "#8c6bb1",
+  "#2b8a84",
+  "#d97f36",
+  "#3a9ea8",
+  "#b8506b",
+  "#526d82",
+  "#7f8c8d"
+];
+function aggregateByCategory(items) {
+  const map = /* @__PURE__ */ new Map();
+  for (const item of items) {
+    const name = item.category || "Uncategorized";
+    if (!map.has(name)) {
+      map.set(name, { name, unassigned: !item.category, items: 0, units: 0, value: 0, parts: /* @__PURE__ */ new Map() });
+    }
+    const row = map.get(name);
+    const qty = Number(item.quantity) || 0;
+    const val = Number(item.value) || 0;
+    row.items += 1;
+    row.units += qty;
+    row.value += qty * val;
+    const partKey = item.name.trim().toLowerCase();
+    if (!row.parts.has(partKey)) {
+      row.parts.set(partKey, { name: item.name.trim(), items: 0, units: 0, value: 0 });
+    }
+    const part = row.parts.get(partKey);
+    part.items += 1;
+    part.units += qty;
+    part.value += qty * val;
+  }
+  return Array.from(map.values()).map((r) => ({ ...r, parts: Array.from(r.parts.values()) }));
+}
+function renderCharts() {
+  const items = state.chartItems;
+  const metric = state.chartMetric;
+  const rows = aggregateByCategory(items).sort((a, b) => b[metric] - a[metric] || a.name.localeCompare(b.name));
+  const totalUnits = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+  const totalValue = items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.value) || 0), 0);
+  $("#charts-kpis").replaceChildren(
+    h("div", { class: "kpi-card" }, h("div", { class: "kpi-label" }, "Categories"), h("div", { class: "kpi-value" }, String(rows.length))),
+    h("div", { class: "kpi-card" }, h("div", { class: "kpi-label" }, "Items"), h("div", { class: "kpi-value" }, String(items.length))),
+    h("div", { class: "kpi-card" }, h("div", { class: "kpi-label" }, "Total units"), h("div", { class: "kpi-value" }, String(totalUnits))),
+    h("div", { class: "kpi-card" }, h("div", { class: "kpi-label" }, "Total value"), h("div", { class: "kpi-value" }, money.format(totalValue)))
+  );
+  const subtitles = {
+    units: "Sum of each individual item quantity per category (stacked by item)",
+    items: "Number of distinct items registered per category (stacked by item)",
+    value: "Sum of (quantity \xD7 value) per category (stacked by item)"
+  };
+  $("#chart-subtitle").textContent = subtitles[metric];
+  for (const btn of document.querySelectorAll(".chart-metric-group .tag-btn")) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.metric === metric));
+  }
+  const empty = $("#chart-empty");
+  const container = $("#chart-container");
+  const breakdown = $("#chart-breakdown");
+  if (!rows.length) {
+    container.replaceChildren();
+    empty.hidden = false;
+    breakdown.hidden = true;
+    return;
+  }
+  empty.hidden = true;
+  breakdown.hidden = false;
+  const maxData = Math.max(...rows.map((r) => r[metric]), 0);
+  const maxAxis = niceMax(maxData);
+  const ticks = [4, 3, 2, 1, 0].map((i) => maxAxis * i / 4);
+  const yAxis = h(
+    "div",
+    { class: "col-yaxis", "aria-hidden": "true" },
+    ...ticks.map((t) => h("span", {}, metric === "value" ? money.format(t) : String(Math.round(t))))
+  );
+  const enrichedRows = rows.map((r) => {
+    const sortedParts = [...r.parts].sort((a, b) => b[metric] - a[metric] || a.name.localeCompare(b.name)).map((p, idx) => ({
+      ...p,
+      color: ITEM_PALETTE[idx % ITEM_PALETTE.length]
+    }));
+    return { ...r, sortedParts };
+  });
+  const bars = enrichedRows.map((r) => {
+    const totalVal = r[metric];
+    const barPct = maxAxis > 0 ? Math.max(0, totalVal / maxAxis * 100) : 0;
+    const formulaParts = r.sortedParts.filter((p) => p[metric] > 0).map((p) => `${p.name} (${formatMetric(metric, p[metric])})`);
+    const barTip = formulaParts.length ? `${r.name}: ${formatMetric(metric, totalVal)} = ${formulaParts.join(" + ")}` : `${r.name}: ${formatMetric(metric, totalVal)}`;
+    const segments = r.sortedParts.filter((p) => p[metric] > 0).map((p) => {
+      const segChartPct = maxAxis > 0 ? p[metric] / maxAxis * 100 : 0;
+      const segShare = totalVal > 0 ? p[metric] / totalVal * 100 : 0;
+      const segTip = `${r.name} \xB7 ${p.name}: ${formatMetric(metric, p[metric])} (${segShare.toFixed(1)}%)`;
+      const showInline = segChartPct >= 9 && metric !== "value";
+      return h("div", {
+        class: "col-seg",
+        style: `flex: ${p[metric]} 0 0; background-color: ${p.color};`,
+        title: segTip,
+        role: "img",
+        "aria-label": segTip
+      }, showInline ? h("span", { class: "col-seg-label" }, formatMetric(metric, p[metric])) : null);
+    });
+    return h(
+      "div",
+      { class: "col-bar-group" },
+      h("span", { class: "col-val", title: barTip }, formatMetric(metric, totalVal)),
+      h("div", {
+        class: "col-bar-stack",
+        style: `height: ${totalVal > 0 ? Math.max(barPct, 2) : 0}%`,
+        title: barTip
+      }, ...segments)
+    );
+  });
+  const xLabels = enrichedRows.map((r) => h("div", { class: "col-xlabel" }, r.name));
+  container.replaceChildren(
+    h(
+      "div",
+      { class: "col-chart" },
+      yAxis,
+      h(
+        "div",
+        { class: "col-plot-wrap" },
+        h("div", { class: "col-plot" }, ...bars),
+        h("div", { class: "col-xlabels" }, ...xLabels)
+      )
+    )
+  );
+  const totalMetric = enrichedRows.reduce((s, r) => s + r[metric], 0);
+  $("#chart-table-body").replaceChildren(...enrichedRows.map((r) => {
+    const share = totalMetric > 0 ? r[metric] / totalMetric * 100 : 0;
+    const legend = h(
+      "div",
+      { class: "seg-legend" },
+      ...r.sortedParts.map((p) => h(
+        "span",
+        { class: "seg-chip" },
+        h("span", { class: "seg-swatch", style: `background-color: ${p.color};`, "aria-hidden": "true" }),
+        `${p.name}: `,
+        h("strong", {}, formatMetric(metric, p[metric]))
+      ))
+    );
+    return h(
+      "tr",
+      {},
+      h("td", {}, h("strong", {}, r.name), legend),
+      h("td", { class: "num" }, String(r.items)),
+      h("td", { class: "num" }, String(r.units)),
+      h(
+        "td",
+        { class: "num" },
+        h(
+          "span",
+          { class: "share-cell" },
+          h("span", { class: "share-track", "aria-hidden": "true" }, h("span", { class: "share-fill", style: `width: ${share.toFixed(1)}%` })),
+          `${share.toFixed(1)}%`
+        )
+      ),
+      h("td", { class: "num" }, money.format(r.value))
+    );
+  }));
+}
+async function loadCharts() {
+  try {
+    state.chartItems = await api("/items?sort=name_asc");
+    renderCharts();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+for (const btn of document.querySelectorAll(".chart-metric-group .tag-btn")) {
+  btn.addEventListener("click", () => {
+    state.chartMetric = btn.dataset.metric;
+    renderCharts();
+  });
+}
 function showTab(tab) {
   state.tab = tab;
   $("#view-items").hidden = tab !== "items";
+  $("#view-charts").hidden = tab !== "charts";
   $("#view-history").hidden = tab !== "history";
   $("#view-manage").hidden = tab !== "manage";
   $("#view-users").hidden = tab !== "users";
   $("#add-btn").hidden = tab !== "items";
   $("#tab-items").setAttribute("aria-pressed", String(tab === "items"));
+  $("#tab-charts").setAttribute("aria-pressed", String(tab === "charts"));
   $("#tab-history").setAttribute("aria-pressed", String(tab === "history"));
   $("#tab-manage").setAttribute("aria-pressed", String(tab === "manage"));
   $("#tab-users").setAttribute("aria-pressed", String(tab === "users"));
   if (tab === "items") {
     $("#owner-filter").value = state.owner || "";
     refresh();
-  } else if (tab === "history") loadHistory();
+  } else if (tab === "charts") loadCharts();
+  else if (tab === "history") loadHistory();
   else if (tab === "manage") loadManage();
   else loadUsers();
 }
 $("#tab-items").addEventListener("click", () => showTab("items"));
+$("#tab-charts").addEventListener("click", () => showTab("charts"));
 $("#tab-history").addEventListener("click", () => showTab("history"));
 $("#tab-manage").addEventListener("click", () => showTab("manage"));
 $("#tab-users").addEventListener("click", () => showTab("users"));
