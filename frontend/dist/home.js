@@ -21024,23 +21024,8 @@ var supabaseClient = createClient(
   "sb_publishable__4xyL1tEfx_8nns-9HcjLg_XSKw9ROm"
 );
 
-// frontend/src/home/app.js
-var CURRENCY = "BRL";
-var money = new Intl.NumberFormat(void 0, { style: "currency", currency: CURRENCY });
+// frontend/src/shared/dom.js
 var $ = (s) => document.querySelector(s);
-var state = {
-  q: "",
-  sort: "name_asc",
-  rooms: /* @__PURE__ */ new Set(),
-  categories: /* @__PURE__ */ new Set(),
-  chartMetric: "units",
-  chartItems: [],
-  pendingSave: null,
-  editing: null,
-  newImage: null,
-  removeImage: false,
-  meta: { rooms: [], categories: [] }
-};
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -21048,7 +21033,11 @@ function h(tag, attrs = {}, ...kids) {
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+  for (const kid of kids.flat()) {
+    if (kid != null && kid !== false) {
+      el.append(kid.nodeType ? kid : document.createTextNode(kid));
+    }
+  }
   return el;
 }
 var toastTimer;
@@ -21059,6 +21048,17 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove("show"), 2500);
 }
+function fillSelect(sel, options, emptyLabel, currentValue) {
+  const list = [...options];
+  if (currentValue && !list.includes(currentValue)) list.push(currentValue);
+  sel.replaceChildren(
+    h("option", { value: "" }, emptyLabel),
+    ...list.map((val) => h("option", { value: val }, val))
+  );
+  sel.value = currentValue || "";
+}
+
+// frontend/src/shared/api.js
 var loginPromise = null;
 function setDashboardVisible(visible) {
   $("main").hidden = !visible;
@@ -21087,12 +21087,19 @@ function showLogin() {
   });
   return loginPromise;
 }
-$("#login-dialog").addEventListener("cancel", (e) => e.preventDefault());
+function bindLoginDialog() {
+  $("#login-dialog").addEventListener("cancel", (e) => e.preventDefault());
+}
 async function getAccessToken() {
   const { data: { session }, error } = await supabaseClient.auth.getSession();
   if (error || !session) return null;
   return session.access_token;
 }
+var jsonOpts = (method, body) => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body)
+});
 async function api(path, opts = {}) {
   const token = await getAccessToken();
   if (!token) return showLogin();
@@ -21105,7 +21112,59 @@ async function api(path, opts = {}) {
   if (!res.ok) throw new Error(data.error || data.message || "Request failed");
   return data;
 }
+
+// frontend/src/shared/state.js
+var state = {
+  q: "",
+  sort: "name_asc",
+  rooms: /* @__PURE__ */ new Set(),
+  categories: /* @__PURE__ */ new Set(),
+  chartMetric: "units",
+  chartItems: [],
+  pendingSave: null,
+  editing: null,
+  moving: null,
+  newImage: null,
+  removeImage: false,
+  meta: { rooms: [], categories: [] },
+  tab: "items",
+  histKind: "",
+  histItem: null,
+  histFrom: "",
+  histTo: "",
+  me: null,
+  owner: "",
+  users: [],
+  groups: [],
+  editingUser: null
+};
+
+// frontend/src/shared/format.js
+var CURRENCY = "BRL";
+var money = new Intl.NumberFormat(void 0, { style: "currency", currency: CURRENCY });
 var thumb = (url) => url.includes("res.cloudinary.com") ? url.replace("/upload/", "/upload/c_fill,w_480,h_360,q_auto,f_auto/") : url;
+var roleLabel = {
+  admin: "Administrator",
+  user: "Regular user"
+};
+
+// frontend/src/home/modules/items/items.api.js
+function fetchItems(params) {
+  return api("/items?" + params);
+}
+function fetchMeta() {
+  return api("/meta");
+}
+function saveItem(url, method, formData) {
+  return api(url, { method, body: formData });
+}
+function deleteItem(id) {
+  return api(`/items/${id}`, { method: "DELETE" });
+}
+
+// frontend/src/home/modules/items/items.view.js
+var onOpenForm = () => {
+};
 function card(item) {
   const media = h(
     "span",
@@ -21125,7 +21184,7 @@ function card(item) {
     {},
     h(
       "button",
-      { class: "card", type: "button", onclick: () => openForm(item) },
+      { class: "card", type: "button", onclick: () => onOpenForm(item) },
       media,
       h("span", { class: "body" }, h("span", { class: "name" }, item.name), line),
       h(
@@ -21150,7 +21209,7 @@ function renderTagGroup(container, selectedSet, entries, allLabel, noneCount, no
       } else {
         selectedSet.add(value);
       }
-      refresh();
+      refreshItems();
     }
   }, label, count != null ? h("span", { class: "tag-count" }, String(count)) : null);
   const tags = [
@@ -21200,15 +21259,6 @@ function renderRoomSections(items, meta) {
     );
   });
 }
-function fillSelect(sel, options, emptyLabel, currentValue) {
-  const list = [...options];
-  if (currentValue && !list.includes(currentValue)) list.push(currentValue);
-  sel.replaceChildren(
-    h("option", { value: "" }, emptyLabel),
-    ...list.map((val) => h("option", { value: val }, val))
-  );
-  sel.value = currentValue || "";
-}
 function populateSubcategorySelect(categoryName, selectedSub = "") {
   const cat = state.meta.categories.find((c) => c.name === categoryName);
   const subs = (cat?.subcategories || []).map((s) => s.name);
@@ -21221,7 +21271,7 @@ function populateItemSelects(room = "", category = "", subcategory = "") {
   fillSelect($("#item-category"), state.meta.categories.map((c) => c.name), "No category", category);
   populateSubcategorySelect(category, subcategory);
 }
-async function refresh() {
+async function refreshItems() {
   try {
     const params = new URLSearchParams();
     params.set("sort", state.sort);
@@ -21229,7 +21279,7 @@ async function refresh() {
     if (state.rooms.size) params.set("rooms", Array.from(state.rooms).join(","));
     if (state.categories.size) params.set("categories", Array.from(state.categories).join(","));
     if (state.owner) params.set("owner_id", state.owner);
-    const [items, meta] = await Promise.all([api("/items?" + params), api("/meta")]);
+    const [items, meta] = await Promise.all([fetchItems(params), fetchMeta()]);
     state.meta = meta;
     $("#summary").textContent = meta.total_items ? `${meta.total_items} items` + (meta.total_value > 0 ? ` worth ${money.format(meta.total_value)}` : "") : "";
     renderTagGroup($("#rooms"), state.rooms, meta.rooms, "All rooms", meta.no_room_count || 0, "No room");
@@ -21244,44 +21294,46 @@ async function refresh() {
     toast(e.message);
   }
 }
-$("#sort").addEventListener("change", (e) => {
-  state.sort = e.target.value;
-  refresh();
-});
-$("#clear-filters").addEventListener("click", () => {
-  state.q = "";
-  $("#search").value = "";
-  state.rooms.clear();
-  state.categories.clear();
-  refresh();
-});
-var form = $("#item-form");
+function initItemsView({ openForm }) {
+  onOpenForm = openForm;
+  $("#sort").addEventListener("change", (e) => {
+    state.sort = e.target.value;
+    refreshItems();
+  });
+  $("#clear-filters").addEventListener("click", () => {
+    state.q = "";
+    $("#search").value = "";
+    state.rooms.clear();
+    state.categories.clear();
+    refreshItems();
+  });
+  let searchTimer;
+  $("#search").addEventListener("input", (e) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      state.q = e.target.value.trim();
+      refreshItems();
+    }, 250);
+  });
+}
+
+// frontend/src/home/modules/items/items.form.js
+var FIELD_LABELS = {
+  name: "Name",
+  room: "Room",
+  category: "Category",
+  subcategory: "Subcategory",
+  quantity: "Quantity",
+  value: "Value each",
+  purchase_date: "Purchase date",
+  notes: "Notes"
+};
+var FORM_FIELDS = ["name", "room", "category", "subcategory", "quantity", "value", "purchase_date", "notes"];
 function showPreview(src) {
   $("#preview").hidden = !src;
   if (src) $("#preview").src = src;
   $("#remove-photo").hidden = !src;
 }
-function openForm(item = null) {
-  state.editing = item;
-  state.newImage = null;
-  state.removeImage = false;
-  form.reset();
-  $("#form-error").textContent = "";
-  $("#form-title").textContent = item ? "Edit item" : "Add item";
-  $("#delete-btn").hidden = !item;
-  $("#edit-extras").hidden = !item;
-  populateItemSelects(item?.room ?? "", item?.category ?? "", item?.subcategory ?? "");
-  if (item) {
-    for (const f of ["name", "quantity", "value", "purchase_date", "notes"]) form.elements[f].value = item[f] ?? "";
-  }
-  showPreview(item?.image_url ? thumb(item.image_url) : null);
-  $("#item-dialog").showModal();
-}
-$("#item-category").addEventListener("change", (e) => populateSubcategorySelect(e.target.value, ""));
-$("#go-manage-btn").addEventListener("click", () => {
-  $("#item-dialog").close();
-  showTab("manage");
-});
 async function shrink(file, max = 1280) {
   try {
     if (file.type === "image/gif") return file;
@@ -21297,39 +21349,12 @@ async function shrink(file, max = 1280) {
     return file;
   }
 }
-$("#image").addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  state.newImage = await shrink(file);
-  state.removeImage = false;
-  showPreview(URL.createObjectURL(state.newImage));
-  e.target.value = "";
-});
-$("#remove-photo").addEventListener("click", () => {
-  state.newImage = null;
-  state.removeImage = true;
-  showPreview(null);
-});
-$("#cancel-btn").addEventListener("click", () => $("#item-dialog").close());
-$("#add-btn").addEventListener("click", () => openForm());
 function adjustModalQty(delta) {
   const input = $("#item-quantity");
   const current = Number.parseInt(input.value, 10);
   const next = Math.max(0, (Number.isFinite(current) ? current : 0) + delta);
   input.value = String(next);
 }
-$("#qty-dec").addEventListener("click", () => adjustModalQty(-1));
-$("#qty-inc").addEventListener("click", () => adjustModalQty(1));
-var FIELD_LABELS = {
-  name: "Name",
-  room: "Room",
-  category: "Category",
-  subcategory: "Subcategory",
-  quantity: "Quantity",
-  value: "Value each",
-  purchase_date: "Purchase date",
-  notes: "Notes"
-};
 function formatFieldValue(field, val) {
   if (val === "" || val == null) return "\u2014";
   if (field === "value") return money.format(Number(val));
@@ -21338,7 +21363,7 @@ function formatFieldValue(field, val) {
 function buildFormChanges(editing, next) {
   const changes = [];
   if (!editing) {
-    for (const f of ["name", "room", "category", "subcategory", "quantity", "value", "purchase_date", "notes"]) {
+    for (const f of FORM_FIELDS) {
       if (f === "name" || f === "quantity" || next[f] !== "") {
         changes.push({ label: FIELD_LABELS[f], oldVal: null, newVal: formatFieldValue(f, next[f]), delta: null });
       }
@@ -21346,7 +21371,7 @@ function buildFormChanges(editing, next) {
     if (state.newImage) changes.push({ label: "Photo", oldVal: null, newVal: "New photo attached", delta: null });
     return changes;
   }
-  for (const f of ["name", "room", "category", "subcategory", "quantity", "value", "purchase_date", "notes"]) {
+  for (const f of FORM_FIELDS) {
     const oldRaw = editing[f] ?? "";
     const newRaw = next[f] ?? "";
     let changed = false;
@@ -21379,138 +21404,194 @@ function buildFormChanges(editing, next) {
   }
   return changes;
 }
-form.addEventListener("submit", (e) => {
-  e.preventDefault();
+function openItemForm(item = null) {
+  const form = $("#item-form");
+  state.editing = item;
+  state.newImage = null;
+  state.removeImage = false;
+  form.reset();
   $("#form-error").textContent = "";
-  const next = {};
-  const fd = new FormData();
-  for (const f of ["name", "room", "category", "subcategory", "quantity", "value", "purchase_date", "notes"]) {
-    next[f] = form.elements[f].value.trim();
-    fd.append(f, next[f]);
+  $("#form-title").textContent = item ? "Edit item" : "Add item";
+  $("#delete-btn").hidden = !item;
+  $("#edit-extras").hidden = !item;
+  populateItemSelects(item?.room ?? "", item?.category ?? "", item?.subcategory ?? "");
+  if (item) {
+    for (const f of ["name", "quantity", "value", "purchase_date", "notes"]) {
+      form.elements[f].value = item[f] ?? "";
+    }
   }
-  if (!next.name) {
-    $("#form-error").textContent = "Name is required";
-    return;
-  }
-  const qty = next.quantity === "" ? 1 : Number(next.quantity);
-  if (!Number.isInteger(qty) || qty < 0) {
-    $("#form-error").textContent = "Quantity must be a whole number, 0 or more";
-    return;
-  }
-  next.quantity = String(qty);
-  if (next.value !== "" && (!Number.isFinite(Number(next.value)) || Number(next.value) < 0)) {
-    $("#form-error").textContent = "Value must be a number, 0 or more";
-    return;
-  }
-  if (state.newImage) fd.append("image", state.newImage);
-  else if (state.removeImage) fd.append("remove_image", "true");
-  const isEdit = !!state.editing;
-  const changes = buildFormChanges(state.editing, next);
-  if (isEdit && !changes.length) {
-    toast("No changes to save");
-    return;
-  }
-  state.pendingSave = {
-    url: isEdit ? `/items/${state.editing.id}` : "/items",
-    method: isEdit ? "PUT" : "POST",
-    fd,
-    isEdit
-  };
-  $("#confirm-changes-title").textContent = isEdit ? "Confirm changes" : "Confirm new item";
-  $("#confirm-changes-desc").textContent = isEdit ? `Review the updates for "${state.editing.name}" before saving:` : "Review the item details before adding it to your inventory:";
-  $("#confirm-changes-submit").textContent = isEdit ? "Confirm changes" : "Add item";
-  $("#confirm-changes-error").textContent = "";
-  $("#confirm-changes-list").replaceChildren(...changes.map((c) => {
-    const valRow = c.oldVal == null ? h("span", { class: "diff-values" }, h("span", { class: "diff-new" }, c.newVal)) : h(
-      "span",
-      { class: "diff-values" },
-      h("span", { class: "diff-old" }, c.oldVal),
-      h("span", { class: "diff-arrow", "aria-hidden": "true" }, "\u2192"),
-      h("span", { class: "diff-new" }, c.newVal),
-      c.delta != null && h(
+  showPreview(item?.image_url ? thumb(item.image_url) : null);
+  $("#item-dialog").showModal();
+}
+function initItemForm({ onGoManage, onOpenMove, onViewHistory }) {
+  const form = $("#item-form");
+  $("#item-category").addEventListener("change", (e) => populateSubcategorySelect(e.target.value, ""));
+  $("#go-manage-btn").addEventListener("click", () => {
+    $("#item-dialog").close();
+    onGoManage();
+  });
+  $("#image").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    state.newImage = await shrink(file);
+    state.removeImage = false;
+    showPreview(URL.createObjectURL(state.newImage));
+    e.target.value = "";
+  });
+  $("#remove-photo").addEventListener("click", () => {
+    state.newImage = null;
+    state.removeImage = true;
+    showPreview(null);
+  });
+  $("#cancel-btn").addEventListener("click", () => $("#item-dialog").close());
+  $("#add-btn").addEventListener("click", () => openItemForm());
+  $("#qty-dec").addEventListener("click", () => adjustModalQty(-1));
+  $("#qty-inc").addEventListener("click", () => adjustModalQty(1));
+  $("#move-btn").addEventListener("click", () => onOpenMove(state.editing));
+  $("#history-btn").addEventListener("click", () => {
+    state.histItem = { id: state.editing.id, name: state.editing.name };
+    $("#item-dialog").close();
+    onViewHistory();
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    $("#form-error").textContent = "";
+    const next = {};
+    const fd = new FormData();
+    for (const f of FORM_FIELDS) {
+      next[f] = form.elements[f].value.trim();
+      fd.append(f, next[f]);
+    }
+    if (!next.name) {
+      $("#form-error").textContent = "Name is required";
+      return;
+    }
+    const qty = next.quantity === "" ? 1 : Number(next.quantity);
+    if (!Number.isInteger(qty) || qty < 0) {
+      $("#form-error").textContent = "Quantity must be a whole number, 0 or more";
+      return;
+    }
+    next.quantity = String(qty);
+    if (next.value !== "" && (!Number.isFinite(Number(next.value)) || Number(next.value) < 0)) {
+      $("#form-error").textContent = "Value must be a number, 0 or more";
+      return;
+    }
+    if (state.newImage) fd.append("image", state.newImage);
+    else if (state.removeImage) fd.append("remove_image", "true");
+    const isEdit = !!state.editing;
+    const changes = buildFormChanges(state.editing, next);
+    if (isEdit && !changes.length) {
+      toast("No changes to save");
+      return;
+    }
+    state.pendingSave = {
+      url: isEdit ? `/items/${state.editing.id}` : "/items",
+      method: isEdit ? "PUT" : "POST",
+      fd,
+      isEdit
+    };
+    $("#confirm-changes-title").textContent = isEdit ? "Confirm changes" : "Confirm new item";
+    $("#confirm-changes-desc").textContent = isEdit ? `Review the updates for "${state.editing.name}" before saving:` : "Review the item details before adding it to your inventory:";
+    $("#confirm-changes-submit").textContent = isEdit ? "Confirm changes" : "Add item";
+    $("#confirm-changes-error").textContent = "";
+    $("#confirm-changes-list").replaceChildren(...changes.map((c) => {
+      const valRow = c.oldVal == null ? h("span", { class: "diff-values" }, h("span", { class: "diff-new" }, c.newVal)) : h(
         "span",
-        { class: "diff-delta " + (c.delta > 0 ? "up" : "down") },
-        c.delta > 0 ? `+${c.delta}` : `\u2212${Math.abs(c.delta)}`
-      )
-    );
-    return h("li", { class: "diff-item" }, h("span", { class: "diff-field" }, c.label), valRow);
-  }));
-  $("#confirm-changes-dialog").showModal();
-});
-$("#confirm-changes-cancel").addEventListener("click", () => {
-  state.pendingSave = null;
-  $("#confirm-changes-dialog").close();
-});
-$("#confirm-changes-submit").addEventListener("click", async () => {
-  if (!state.pendingSave) return;
-  const { url, method, fd, isEdit } = state.pendingSave;
-  const btn = $("#confirm-changes-submit");
-  btn.disabled = true;
-  btn.textContent = "Saving\u2026";
-  $("#confirm-changes-error").textContent = "";
-  try {
-    await api(url, { method, body: fd });
+        { class: "diff-values" },
+        h("span", { class: "diff-old" }, c.oldVal),
+        h("span", { class: "diff-arrow", "aria-hidden": "true" }, "\u2192"),
+        h("span", { class: "diff-new" }, c.newVal),
+        c.delta != null && h(
+          "span",
+          { class: "diff-delta " + (c.delta > 0 ? "up" : "down") },
+          c.delta > 0 ? `+${c.delta}` : `\u2212${Math.abs(c.delta)}`
+        )
+      );
+      return h("li", { class: "diff-item" }, h("span", { class: "diff-field" }, c.label), valRow);
+    }));
+    $("#confirm-changes-dialog").showModal();
+  });
+  $("#confirm-changes-cancel").addEventListener("click", () => {
     state.pendingSave = null;
     $("#confirm-changes-dialog").close();
-    $("#item-dialog").close();
-    toast(isEdit ? "Item updated" : "Item added");
-    refresh();
-  } catch (err) {
-    $("#confirm-changes-error").textContent = err.message;
-  } finally {
-    btn.disabled = false;
-    btn.textContent = isEdit ? "Confirm changes" : "Add item";
-  }
-});
-$("#delete-btn").addEventListener("click", async () => {
-  if (!confirm(`Delete "${state.editing.name}"? Its photo will be removed too.`)) return;
-  try {
-    await api(`/items/${state.editing.id}`, { method: "DELETE" });
-    $("#item-dialog").close();
-    toast("Item deleted");
-    refresh();
-  } catch (err) {
-    $("#form-error").textContent = err.message;
-  }
-});
-var searchTimer;
-$("#search").addEventListener("input", (e) => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => {
-    state.q = e.target.value.trim();
-    refresh();
-  }, 250);
-});
-var jsonOpts = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-var moveForm = $("#move-form");
-function openMove(item) {
+  });
+  $("#confirm-changes-submit").addEventListener("click", async () => {
+    if (!state.pendingSave) return;
+    const { url, method, fd, isEdit } = state.pendingSave;
+    const btn = $("#confirm-changes-submit");
+    btn.disabled = true;
+    btn.textContent = "Saving\u2026";
+    $("#confirm-changes-error").textContent = "";
+    try {
+      await saveItem(url, method, fd);
+      state.pendingSave = null;
+      $("#confirm-changes-dialog").close();
+      $("#item-dialog").close();
+      toast(isEdit ? "Item updated" : "Item added");
+      refreshItems();
+    } catch (err) {
+      $("#confirm-changes-error").textContent = err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = isEdit ? "Confirm changes" : "Add item";
+    }
+  });
+  $("#delete-btn").addEventListener("click", async () => {
+    if (!confirm(`Delete "${state.editing.name}"? Its photo will be removed too.`)) return;
+    try {
+      await deleteItem(state.editing.id);
+      $("#item-dialog").close();
+      toast("Item deleted");
+      refreshItems();
+    } catch (err) {
+      $("#form-error").textContent = err.message;
+    }
+  });
+}
+
+// frontend/src/home/modules/movements/movements.api.js
+function createMovement(itemId, body) {
+  return api(`/items/${itemId}/movements`, jsonOpts("POST", body));
+}
+function fetchMovements(params) {
+  return api("/movements?" + params);
+}
+
+// frontend/src/home/modules/movements/movements.modal.js
+function openMoveModal(item) {
+  const moveForm = $("#move-form");
   state.moving = item;
   moveForm.reset();
   $("#move-error").textContent = "";
   $("#move-item").textContent = `${item.name} \u2013 ${item.quantity} in stock`;
   $("#move-dialog").showModal();
 }
-$("#move-btn").addEventListener("click", () => openMove(state.editing));
-$("#move-cancel").addEventListener("click", () => $("#move-dialog").close());
-moveForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const fd = new FormData(moveForm);
-  try {
-    await api(`/items/${state.moving.id}/movements`, jsonOpts("POST", Object.fromEntries(fd)));
-    $("#move-dialog").close();
-    $("#item-dialog").close();
-    toast("Movement registered");
-    refresh();
-  } catch (err) {
-    $("#move-error").textContent = err.message;
-  }
-});
-var KIND = { initial: "New item", in: "Entry", out: "Exit", adjust: "Adjustment", removed: "Item deleted" };
-state.tab = "items";
-state.histKind = "";
-state.histItem = null;
-state.histFrom = "";
-state.histTo = "";
+function initMoveModal() {
+  const moveForm = $("#move-form");
+  $("#move-cancel").addEventListener("click", () => $("#move-dialog").close());
+  moveForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(moveForm);
+    try {
+      await createMovement(state.moving.id, Object.fromEntries(fd));
+      $("#move-dialog").close();
+      $("#item-dialog").close();
+      toast("Movement registered");
+      refreshItems();
+    } catch (err) {
+      $("#move-error").textContent = err.message;
+    }
+  });
+}
+
+// frontend/src/home/modules/movements/history.view.js
+var KIND = {
+  initial: "New item",
+  in: "Entry",
+  out: "Exit",
+  adjust: "Adjustment",
+  removed: "Item deleted"
+};
 function historyRow(m) {
   const sign = m.delta > 0 ? `+${m.delta}` : m.delta < 0 ? `\u2212${Math.abs(m.delta)}` : "0";
   return h(
@@ -21537,6 +21618,9 @@ function historyRow(m) {
     )
   );
 }
+function syncClearDatesBtn() {
+  $("#hist-clear-dates").hidden = !$("#hist-from").value && !$("#hist-to").value && !state.histFrom && !state.histTo;
+}
 async function loadHistory() {
   if (state.histFrom && state.histTo && state.histFrom > state.histTo) {
     toast("Start date must be before or equal to end date");
@@ -21549,7 +21633,7 @@ async function loadHistory() {
     if (state.histFrom) p.set("from", state.histFrom);
     if (state.histTo) p.set("to", state.histTo);
     p.set("tz_offset", String((/* @__PURE__ */ new Date()).getTimezoneOffset()));
-    const rows = await api("/movements?" + p);
+    const rows = await fetchMovements(p);
     $("#hist-item").hidden = !state.histItem;
     if (state.histItem) $("#hist-item").textContent = `Item: ${state.histItem.name} (clear filter)`;
     syncClearDatesBtn();
@@ -21562,6 +21646,44 @@ async function loadHistory() {
     toast(e.message);
   }
 }
+function initHistoryView() {
+  $("#hist-kind").addEventListener("change", (e) => {
+    state.histKind = e.target.value;
+    loadHistory();
+  });
+  $("#hist-from").addEventListener("change", syncClearDatesBtn);
+  $("#hist-to").addEventListener("change", syncClearDatesBtn);
+  $("#hist-search").addEventListener("click", () => {
+    state.histFrom = $("#hist-from").value;
+    state.histTo = $("#hist-to").value;
+    loadHistory();
+  });
+  $("#hist-clear-dates").addEventListener("click", () => {
+    state.histFrom = "";
+    state.histTo = "";
+    $("#hist-from").value = "";
+    $("#hist-to").value = "";
+    syncClearDatesBtn();
+    loadHistory();
+  });
+  $("#hist-item").addEventListener("click", () => {
+    state.histItem = null;
+    loadHistory();
+  });
+}
+
+// frontend/src/home/modules/manage/manage.api.js
+var createRoom = (name) => api("/rooms", jsonOpts("POST", { name }));
+var renameRoom = (id, name) => api(`/rooms/${id}`, jsonOpts("PUT", { name }));
+var deleteRoom = (id) => api(`/rooms/${id}`, { method: "DELETE" });
+var createCategory = (name) => api("/categories", jsonOpts("POST", { name }));
+var renameCategory = (id, name) => api(`/categories/${id}`, jsonOpts("PUT", { name }));
+var deleteCategory = (id) => api(`/categories/${id}`, { method: "DELETE" });
+var createSubcategory = (categoryId, name) => api(`/categories/${categoryId}/subcategories`, jsonOpts("POST", { name }));
+var renameSubcategory = (id, name) => api(`/subcategories/${id}`, jsonOpts("PUT", { name }));
+var deleteSubcategory = (id) => api(`/subcategories/${id}`, { method: "DELETE" });
+
+// frontend/src/home/modules/manage/manage.view.js
 async function manageCall(fn, successMsg) {
   try {
     await fn();
@@ -21592,17 +21714,19 @@ function renderManageRooms(rooms) {
       r.id ? [
         h("button", { class: "btn", type: "button", onclick: () => {
           const name = prompt("New room name", r.name);
-          if (name?.trim() && name.trim() !== r.name) manageCall(() => api(`/rooms/${r.id}`, jsonOpts("PUT", { name })), "Room renamed");
+          if (name?.trim() && name.trim() !== r.name) {
+            manageCall(() => renameRoom(r.id, name), "Room renamed");
+          }
         } }, "Rename"),
         h("button", { class: "btn danger", type: "button", onclick: () => {
           if (confirm(`Delete room "${r.name}"? Items in this room will have no room assigned.`)) {
             manageCall(async () => {
-              await api(`/rooms/${r.id}`, { method: "DELETE" });
+              await deleteRoom(r.id);
               state.rooms.delete(r.name);
             }, "Room deleted");
           }
         } }, "Delete")
-      ] : h("button", { class: "btn", type: "button", onclick: () => manageCall(() => api("/rooms", jsonOpts("POST", { name: r.name })), "Room registered") }, "Register")
+      ] : h("button", { class: "btn", type: "button", onclick: () => manageCall(() => createRoom(r.name), "Room registered") }, "Register")
     )
   )));
 }
@@ -21622,11 +21746,13 @@ function renderManageCategories(categories) {
         { class: "row-actions" },
         h("button", { class: "btn", type: "button", onclick: () => {
           const name = prompt("New subcategory name", sub.name);
-          if (name?.trim() && name.trim() !== sub.name) manageCall(() => api(`/subcategories/${sub.id}`, jsonOpts("PUT", { name })), "Subcategory renamed");
+          if (name?.trim() && name.trim() !== sub.name) {
+            manageCall(() => renameSubcategory(sub.id, name), "Subcategory renamed");
+          }
         } }, "Rename"),
         h("button", { class: "btn danger", type: "button", onclick: () => {
           if (confirm(`Delete subcategory "${sub.name}"? Associated items will have no subcategory.`)) {
-            manageCall(() => api(`/subcategories/${sub.id}`, { method: "DELETE" }), "Subcategory deleted");
+            manageCall(() => deleteSubcategory(sub.id), "Subcategory deleted");
           }
         } }, "Delete")
       )
@@ -21648,16 +21774,18 @@ function renderManageCategories(categories) {
           { class: "row-actions" },
           h("button", { class: "btn", type: "button", onclick: () => {
             const name = prompt(`New subcategory inside "${cat.name}"`);
-            if (name?.trim()) manageCall(() => api(`/categories/${cat.id}/subcategories`, jsonOpts("POST", { name })), "Subcategory added");
+            if (name?.trim()) manageCall(() => createSubcategory(cat.id, name), "Subcategory added");
           } }, "+ Subcategory"),
           h("button", { class: "btn", type: "button", onclick: () => {
             const name = prompt("New category name", cat.name);
-            if (name?.trim() && name.trim() !== cat.name) manageCall(() => api(`/categories/${cat.id}`, jsonOpts("PUT", { name })), "Category renamed");
+            if (name?.trim() && name.trim() !== cat.name) {
+              manageCall(() => renameCategory(cat.id, name), "Category renamed");
+            }
           } }, "Rename"),
           h("button", { class: "btn danger", type: "button", onclick: () => {
             if (confirm(`Delete category "${cat.name}" and all its subcategories? Associated items will become uncategorized.`)) {
               manageCall(async () => {
-                await api(`/categories/${cat.id}`, { method: "DELETE" });
+                await deleteCategory(cat.id);
                 state.categories.delete(cat.name);
               }, "Category deleted");
             }
@@ -21670,7 +21798,7 @@ function renderManageCategories(categories) {
 }
 async function loadManage() {
   try {
-    const meta = await api("/meta");
+    const meta = await fetchMeta();
     state.meta = meta;
     renderManageRooms(meta.rooms);
     renderManageCategories(meta.categories);
@@ -21678,38 +21806,30 @@ async function loadManage() {
     toast(e.message);
   }
 }
-$("#room-add-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const input = $("#room-name-input");
-  const name = input.value.trim();
-  if (!name) return;
-  await manageCall(async () => {
-    await api("/rooms", jsonOpts("POST", { name }));
-    input.value = "";
-  }, "Room added");
-});
-$("#category-add-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const input = $("#category-name-input");
-  const name = input.value.trim();
-  if (!name) return;
-  await manageCall(async () => {
-    await api("/categories", jsonOpts("POST", { name }));
-    input.value = "";
-  }, "Category added");
-});
-function formatMetric(metric, value) {
-  if (metric === "value") return money.format(value);
-  return String(value);
+function initManageView() {
+  $("#room-add-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = $("#room-name-input");
+    const name = input.value.trim();
+    if (!name) return;
+    await manageCall(async () => {
+      await createRoom(name);
+      input.value = "";
+    }, "Room added");
+  });
+  $("#category-add-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = $("#category-name-input");
+    const name = input.value.trim();
+    if (!name) return;
+    await manageCall(async () => {
+      await createCategory(name);
+      input.value = "";
+    }, "Category added");
+  });
 }
-function niceMax(value) {
-  if (value <= 0) return 4;
-  const rawStep = value / 4;
-  const mag = 10 ** Math.floor(Math.log10(rawStep));
-  const norm = rawStep / mag;
-  const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
-  return niceNorm * mag * 4;
-}
+
+// frontend/src/home/modules/charts/charts.view.js
 var ITEM_PALETTE = [
   "#0e6b66",
   "#e09f2d",
@@ -21724,6 +21844,18 @@ var ITEM_PALETTE = [
   "#526d82",
   "#7f8c8d"
 ];
+function formatMetric(metric, value) {
+  if (metric === "value") return money.format(value);
+  return String(value);
+}
+function niceMax(value) {
+  if (value <= 0) return 4;
+  const rawStep = value / 4;
+  const mag = 10 ** Math.floor(Math.log10(rawStep));
+  const norm = rawStep / mag;
+  const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  return niceNorm * mag * 4;
+}
 function aggregateByCategory(items) {
   const map = /* @__PURE__ */ new Map();
   for (const item of items) {
@@ -21874,127 +22006,82 @@ function renderCharts() {
 }
 async function loadCharts() {
   try {
-    state.chartItems = await api("/items?sort=name_asc");
+    state.chartItems = await fetchItems("sort=name_asc");
     renderCharts();
   } catch (e) {
     toast(e.message);
   }
 }
-for (const btn of document.querySelectorAll(".chart-metric-group .tag-btn")) {
-  btn.addEventListener("click", () => {
-    state.chartMetric = btn.dataset.metric;
-    renderCharts();
+function initChartsView() {
+  for (const btn of document.querySelectorAll(".chart-metric-group .tag-btn")) {
+    btn.addEventListener("click", () => {
+      state.chartMetric = btn.dataset.metric;
+      renderCharts();
+    });
+  }
+}
+
+// frontend/src/home/modules/account/account.view.js
+function renderAccountSummary(me) {
+  $("#account-who").textContent = `${me.name} (${me.email}) \u2013 ${roleLabel[me.role] || me.role}` + (me.group_name ? `, group ${me.group_name}` : "");
+}
+function initAccountView() {
+  $("#account-btn").addEventListener("click", () => {
+    $("#account-form").reset();
+    $("#account-msg").textContent = "";
+    $("#account-dialog").showModal();
+  });
+  $("#account-close").addEventListener("click", () => $("#account-dialog").close());
+  $("#account-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const next = new FormData(e.target).get("next");
+    try {
+      const { error } = await supabaseClient.auth.updateUser({ password: String(next) });
+      if (error) throw error;
+      $("#account-dialog").close();
+      toast("Password changed");
+    } catch (err) {
+      $("#account-msg").textContent = err.message;
+    }
+  });
+  $("#logout-btn").addEventListener("click", async () => {
+    try {
+      await supabaseClient.auth.signOut();
+    } catch {
+    }
+    location.href = "/login";
   });
 }
-function showTab(tab) {
-  state.tab = tab;
-  $("#view-items").hidden = tab !== "items";
-  $("#view-charts").hidden = tab !== "charts";
-  $("#view-history").hidden = tab !== "history";
-  $("#view-manage").hidden = tab !== "manage";
-  $("#view-users").hidden = tab !== "users";
-  $("#add-btn").hidden = tab !== "items";
-  $("#tab-items").setAttribute("aria-pressed", String(tab === "items"));
-  $("#tab-charts").setAttribute("aria-pressed", String(tab === "charts"));
-  $("#tab-history").setAttribute("aria-pressed", String(tab === "history"));
-  $("#tab-manage").setAttribute("aria-pressed", String(tab === "manage"));
-  $("#tab-users").setAttribute("aria-pressed", String(tab === "users"));
-  if (tab === "items") {
-    $("#owner-filter").value = state.owner || "";
-    refresh();
-  } else if (tab === "charts") loadCharts();
-  else if (tab === "history") loadHistory();
-  else if (tab === "manage") loadManage();
-  else loadUsers();
-}
-$("#tab-items").addEventListener("click", () => showTab("items"));
-$("#tab-charts").addEventListener("click", () => showTab("charts"));
-$("#tab-history").addEventListener("click", () => showTab("history"));
-$("#tab-manage").addEventListener("click", () => showTab("manage"));
-$("#tab-users").addEventListener("click", () => showTab("users"));
-function syncClearDatesBtn() {
-  $("#hist-clear-dates").hidden = !$("#hist-from").value && !$("#hist-to").value && !state.histFrom && !state.histTo;
-}
-$("#hist-kind").addEventListener("change", (e) => {
-  state.histKind = e.target.value;
-  loadHistory();
-});
-$("#hist-from").addEventListener("change", syncClearDatesBtn);
-$("#hist-to").addEventListener("change", syncClearDatesBtn);
-$("#hist-search").addEventListener("click", () => {
-  state.histFrom = $("#hist-from").value;
-  state.histTo = $("#hist-to").value;
-  loadHistory();
-});
-$("#hist-clear-dates").addEventListener("click", () => {
-  state.histFrom = "";
-  state.histTo = "";
-  $("#hist-from").value = "";
-  $("#hist-to").value = "";
-  syncClearDatesBtn();
-  loadHistory();
-});
-$("#hist-item").addEventListener("click", () => {
-  state.histItem = null;
-  loadHistory();
-});
-$("#history-btn").addEventListener("click", () => {
-  state.histItem = { id: state.editing.id, name: state.editing.name };
-  $("#item-dialog").close();
-  showTab("history");
-});
-state.me = null;
-state.owner = "";
-state.users = [];
-state.groups = [];
-var roleLabel = { admin: "Administrator", user: "Regular user" };
-$("#account-btn").addEventListener("click", () => {
-  $("#account-form").reset();
-  $("#account-msg").textContent = "";
-  $("#account-dialog").showModal();
-});
-$("#account-close").addEventListener("click", () => $("#account-dialog").close());
-$("#account-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const next = new FormData(e.target).get("next");
-  try {
-    const { error } = await supabaseClient.auth.updateUser({ password: String(next) });
-    if (error) throw error;
-    $("#account-dialog").close();
-    toast("Password changed");
-  } catch (err) {
-    $("#account-msg").textContent = err.message;
-  }
-});
-$("#logout-btn").addEventListener("click", async () => {
-  try {
-    await supabaseClient.auth.signOut();
-  } catch {
-  }
-  location.href = "/login";
-});
+
+// frontend/src/home/modules/admin/admin.view.js
+var onViewUserItems = () => {
+};
 function fillOwnerFilter() {
   const sel = $("#owner-filter");
   if (state.me?.role !== "admin") return;
   sel.hidden = false;
-  sel.replaceChildren(h("option", { value: "" }, "All users"), ...state.users.map((u) => h("option", { value: u.id }, u.name)));
+  sel.replaceChildren(
+    h("option", { value: "" }, "All users"),
+    ...state.users.map((u) => h("option", { value: u.id }, u.name))
+  );
   sel.value = state.owner || "";
 }
-$("#owner-filter").addEventListener("change", (e) => {
-  state.owner = e.target.value;
-  refresh();
-});
-async function loadUsers() {
+async function groupCall(fn) {
   try {
-    const [users, groups] = await Promise.all([api("/admin/users"), api("/admin/groups")]);
-    state.users = users;
-    state.groups = groups;
-    fillOwnerFilter();
-    $("#group-list").replaceChildren(...groups.length ? groups.map(groupRow) : [h("li", { class: "move" }, h("span", {}), h("span", { class: "sub" }, "No groups yet. Members of a group share the same inventory."))]);
-    $("#user-list").replaceChildren(...users.map(userRow));
+    await fn();
+    loadUsers();
   } catch (e) {
     toast(e.message);
   }
+}
+function renameGroup(g) {
+  const name = prompt("New group name", g.name);
+  if (!name?.trim() || name === g.name) return;
+  groupCall(() => api(`/admin/groups/${g.id}`, jsonOpts("PUT", { name })));
+}
+function deleteGroup(g) {
+  if (!confirm(`Delete group "${g.name}"? Its members keep their own items but stop sharing them.`)) return;
+  groupCall(() => api(`/admin/groups/${g.id}`, { method: "DELETE" }));
 }
 function groupRow(g) {
   return h(
@@ -22010,27 +22097,37 @@ function groupRow(g) {
     )
   );
 }
-async function groupCall(fn) {
+async function saveUser(u, patch) {
+  const body = { name: u.name, email: u.email, role: u.role, group_id: u.group_id ?? "", active: u.active, ...patch };
   try {
-    await fn();
-    loadUsers();
+    await api(`/admin/users/${u.id}`, jsonOpts("PUT", body));
+    toast("User updated");
   } catch (e) {
     toast(e.message);
   }
+  loadUsers();
 }
-$("#add-group").addEventListener("click", () => {
-  const name = prompt("Group name");
-  if (!name?.trim()) return;
-  groupCall(() => api("/admin/groups", jsonOpts("POST", { name })));
-});
-function renameGroup(g) {
-  const name = prompt("New group name", g.name);
-  if (!name?.trim() || name === g.name) return;
-  groupCall(() => api(`/admin/groups/${g.id}`, jsonOpts("PUT", { name })));
-}
-function deleteGroup(g) {
-  if (!confirm(`Delete group "${g.name}"? Its members keep their own items but stop sharing them.`)) return;
-  groupCall(() => api(`/admin/groups/${g.id}`, { method: "DELETE" }));
+function openUser(u = null) {
+  const userForm = $("#user-form");
+  state.editingUser = u;
+  userForm.reset();
+  $("#user-error").textContent = "";
+  $("#user-title").textContent = u ? "Edit user" : "Add user";
+  $("#user-group").replaceChildren(
+    h("option", { value: "" }, "No group"),
+    ...state.groups.map((g) => h("option", { value: g.id }, g.name))
+  );
+  const f = userForm.elements;
+  if (u) {
+    f["name"].value = u.name;
+    f["email"].value = u.email;
+    f["role"].value = u.role;
+    f["group_id"].value = u.group_id ?? "";
+    f["active"].checked = u.active;
+  }
+  f["password"].required = !u;
+  $("#pw-hint").textContent = u ? "Leave empty to keep the current password" : "At least 8 characters";
+  $("#user-dialog").showModal();
 }
 function userRow(u) {
   const sel = h(
@@ -22054,64 +22151,109 @@ function userRow(u) {
       sel,
       h("button", { class: "btn", type: "button", onclick: () => {
         state.owner = String(u.id);
-        showTab("items");
+        onViewUserItems();
       } }, "View items"),
       h("button", { class: "btn", type: "button", onclick: () => openUser(u) }, "Edit")
     )
   );
 }
-async function saveUser(u, patch) {
-  const body = { name: u.name, email: u.email, role: u.role, group_id: u.group_id ?? "", active: u.active, ...patch };
+async function loadUsers() {
   try {
-    await api(`/admin/users/${u.id}`, jsonOpts("PUT", body));
-    toast("User updated");
+    const [users, groups] = await Promise.all([api("/admin/users"), api("/admin/groups")]);
+    state.users = users;
+    state.groups = groups;
+    fillOwnerFilter();
+    $("#group-list").replaceChildren(...groups.length ? groups.map(groupRow) : [h("li", { class: "move" }, h("span", {}), h("span", { class: "sub" }, "No groups yet. Members of a group share the same inventory."))]);
+    $("#user-list").replaceChildren(...users.map(userRow));
   } catch (e) {
     toast(e.message);
   }
-  loadUsers();
 }
-var userForm = $("#user-form");
-function openUser(u = null) {
-  state.editingUser = u;
-  userForm.reset();
-  $("#user-error").textContent = "";
-  $("#user-title").textContent = u ? "Edit user" : "Add user";
-  $("#user-group").replaceChildren(h("option", { value: "" }, "No group"), ...state.groups.map((g) => h("option", { value: g.id }, g.name)));
-  const f = userForm.elements;
-  if (u) {
-    f["name"].value = u.name;
-    f["email"].value = u.email;
-    f["role"].value = u.role;
-    f["group_id"].value = u.group_id ?? "";
-    f["active"].checked = u.active;
-  }
-  f["password"].required = !u;
-  $("#pw-hint").textContent = u ? "Leave empty to keep the current password" : "At least 8 characters";
-  $("#user-dialog").showModal();
+function initAdminView({ viewUserItems }) {
+  onViewUserItems = viewUserItems;
+  $("#owner-filter").addEventListener("change", (e) => {
+    state.owner = e.target.value;
+    refreshItems();
+  });
+  $("#add-group").addEventListener("click", () => {
+    const name = prompt("Group name");
+    if (!name?.trim()) return;
+    groupCall(() => api("/admin/groups", jsonOpts("POST", { name })));
+  });
+  $("#add-user").addEventListener("click", () => openUser());
+  $("#user-cancel").addEventListener("click", () => $("#user-dialog").close());
+  $("#user-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = $("#user-form").elements;
+    const editing = state.editingUser;
+    const body = {
+      name: f["name"].value,
+      email: f["email"].value,
+      role: f["role"].value,
+      group_id: f["group_id"].value,
+      password: f["password"].value,
+      active: f["active"].checked
+    };
+    try {
+      await api(editing ? `/admin/users/${editing.id}` : "/admin/users", jsonOpts(editing ? "PUT" : "POST", body));
+      $("#user-dialog").close();
+      toast("User saved");
+      loadUsers();
+    } catch (err) {
+      $("#user-error").textContent = err.message;
+    }
+  });
 }
-$("#add-user").addEventListener("click", () => openUser());
-$("#user-cancel").addEventListener("click", () => $("#user-dialog").close());
-userForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const f = userForm.elements, editing = state.editingUser;
-  const body = {
-    name: f["name"].value,
-    email: f["email"].value,
-    role: f["role"].value,
-    group_id: f["group_id"].value,
-    password: f["password"].value,
-    active: f["active"].checked
-  };
-  try {
-    await api(editing ? `/admin/users/${editing.id}` : "/admin/users", jsonOpts(editing ? "PUT" : "POST", body));
-    $("#user-dialog").close();
-    toast("User saved");
+
+// frontend/src/home/app.js
+function showTab(tab) {
+  state.tab = tab;
+  $("#view-items").hidden = tab !== "items";
+  $("#view-charts").hidden = tab !== "charts";
+  $("#view-history").hidden = tab !== "history";
+  $("#view-manage").hidden = tab !== "manage";
+  $("#view-users").hidden = tab !== "users";
+  $("#add-btn").hidden = tab !== "items";
+  $("#tab-items").setAttribute("aria-pressed", String(tab === "items"));
+  $("#tab-charts").setAttribute("aria-pressed", String(tab === "charts"));
+  $("#tab-history").setAttribute("aria-pressed", String(tab === "history"));
+  $("#tab-manage").setAttribute("aria-pressed", String(tab === "manage"));
+  $("#tab-users").setAttribute("aria-pressed", String(tab === "users"));
+  if (tab === "items") {
+    $("#owner-filter").value = state.owner || "";
+    refreshItems();
+  } else if (tab === "charts") {
+    loadCharts();
+  } else if (tab === "history") {
+    loadHistory();
+  } else if (tab === "manage") {
+    loadManage();
+  } else {
     loadUsers();
-  } catch (err) {
-    $("#user-error").textContent = err.message;
   }
-});
+}
+function bindTabs() {
+  $("#tab-items").addEventListener("click", () => showTab("items"));
+  $("#tab-charts").addEventListener("click", () => showTab("charts"));
+  $("#tab-history").addEventListener("click", () => showTab("history"));
+  $("#tab-manage").addEventListener("click", () => showTab("manage"));
+  $("#tab-users").addEventListener("click", () => showTab("users"));
+}
 async function init() {
+  bindLoginDialog();
+  bindTabs();
+  initItemsView({ openForm: openItemForm });
+  initItemForm({
+    onGoManage: () => showTab("manage"),
+    onOpenMove: (item) => openMoveModal(item),
+    onViewHistory: () => showTab("history")
+  });
+  initMoveModal();
+  initHistoryView();
+  initManageView();
+  initChartsView();
+  initAccountView();
+  initAdminView({ viewUserItems: () => showTab("items") });
   const token = await getAccessToken();
   if (!token) return showLogin();
   try {
@@ -22119,7 +22261,7 @@ async function init() {
     if (!state.me) return;
     setDashboardVisible(true);
     $("#tab-users").hidden = state.me.role !== "admin";
-    $("#account-who").textContent = `${state.me.name} (${state.me.email}) \u2013 ${roleLabel[state.me.role] || state.me.role}` + (state.me.group_name ? `, group ${state.me.group_name}` : "");
+    renderAccountSummary(state.me);
     if (state.me.role === "admin") {
       state.users = await api("/admin/users");
       fillOwnerFilter();

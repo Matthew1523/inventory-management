@@ -8,7 +8,9 @@
   },
   "scripts": {
     "start": "node ./backend/server.js",
-    "dev": "nodemon  ./backend/server.js",
+    "dev": "docker compose up -d redis && nodemon ./backend/server.js",
+    "redis:up": "docker compose up -d redis",
+    "redis:down": "docker compose stop redis",
     "build:frontend": "esbuild frontend/src/login/login.js --bundle --format=esm --outfile=frontend/dist/login.js && esbuild frontend/src/home/app.js --bundle --format=esm --outfile=frontend/dist/home.js"
   },
   "dependencies": {
